@@ -6,6 +6,8 @@ Millions of people in Nigeria and across West Africa save through Ajo: every mem
 
 Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: AjoCircle pays every network fee.
 
+**Live demo: https://ajocircle-liard.vercel.app** (demo circle: [/c/1](https://ajocircle-liard.vercel.app/c/1))
+
 > Everything runs on **Stellar testnet**. tUSDC is a test token with no value.
 
 ## Deployed on testnet
@@ -27,6 +29,8 @@ Real testnet transactions, all fee-sponsored through `/api/relay`:
 | Round 1 payout | [`d5b87b79…`](https://stellar.expert/explorer/testnet/tx/d5b87b79f3b9557ea398c582735dc049430528b588b838dd296061f57976ed97) |
 | Passkey smart account deployed | [`ab4979f2…`](https://stellar.expert/explorer/testnet/tx/ab4979f2419163f84cef98baa28581b6a8885e99c3244197f377855f2ec07e75) |
 | Circle #2 created, signed by that passkey | [`30d712bb…`](https://stellar.expert/explorer/testnet/tx/30d712bb96f7a4c087b51c36701c7d8e3a07304af6a824e2765e68667d2e3b3f) |
+| Passkey account deployed via the **live Vercel relay** | [`4578646c…`](https://stellar.expert/explorer/testnet/tx/4578646c8bde364e30b58b6525bf8c95b6bdb2db6428b759a03c4e906dfbb3ab) |
+| Circle #3 created via the live relay, passkey-signed | [`62ab8354…`](https://stellar.expert/explorer/testnet/tx/62ab8354feb444b0ce51dec28d2420668c172a43e7b54ba4b3821120487751a0) |
 
 ## How it works
 
