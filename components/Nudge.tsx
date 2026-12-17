@@ -6,9 +6,9 @@
 
 import { countdown } from "@/lib/format";
 
-export function reminderText(p: { name: string; round: number; msLeft: number; amount: string; seats: number[]; url: string }) {
+export function reminderText(p: { name: string; round: number; msLeft: number; amount: string; who: string[]; url: string }) {
   const when = p.msLeft > 0 ? `closes in ${countdown(p.msLeft)}` : "has closed, the pot can be released now";
-  const who = p.seats.length ? `Still to pay ${p.amount}: ${p.seats.map((s) => `seat ${s}`).join(", ")}.` : "Everyone has paid.";
+  const who = p.who.length ? `Still to pay ${p.amount}: ${p.who.join(", ")}.` : "Everyone has paid.";
   return `Turnpot reminder for "${p.name}": round ${p.round} ${when}. ${who} Pay here: ${p.url}`;
 }
 

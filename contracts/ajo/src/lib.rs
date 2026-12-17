@@ -23,6 +23,7 @@ pub const MAX_MEMBERS: u32 = 12;
 pub const MIN_PERIOD_SECS: u64 = 60;
 pub const MAX_PERIOD_SECS: u64 = 366 * 24 * 60 * 60;
 pub const MAX_NAME_LEN: u32 = 48;
+pub const MAX_PERSON_NAME_LEN: u32 = 32;
 
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +47,8 @@ pub enum PayState {
     Covered = 2,
     /// Missed, and the deposit could not cover all of it: the pot was paid short.
     Short = 3,
+    /// Missed in a round whose collector forfeited (nobody was owed this share).
+    Missed = 4,
 }
 
 #[contracttype]
@@ -91,6 +94,9 @@ pub struct Round {
     pub shortfall: i128,
     /// Taken from this round's recipient to repay what they owed.
     pub recovered: i128,
+    /// The collector did not pay in their own round: they get nothing and
+    /// everyone who paid this round was refunded.
+    pub forfeited: bool,
 }
 
 #[contracttype]
@@ -113,6 +119,8 @@ pub struct Member {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Passport {
     pub address: Address,
+    /// The name this person chose to show other members. Empty until set.
+    pub name: String,
     pub circles_joined: u32,
     pub circles_completed: u32,
     pub paid_on_time: u32,
@@ -292,6 +300,26 @@ pub struct Repaid {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["forfeit"])]
+pub struct Forfeited {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub recipient: Address,
+    pub round: u32,
+    pub refunded: i128,
+}
+
+#[contractevent(topics = ["refund"])]
+pub struct Refunded {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub round: u32,
+    pub amount: i128,
+}
+
 #[contractevent(topics = ["completed"])]
 pub struct Completed {
     #[topic]
@@ -400,6 +428,7 @@ fn load_passport(env: &Env, who: &Address) -> Passport {
         }
         None => Passport {
             address: who.clone(),
+            name: String::from_str(env, ""),
             circles_joined: 0,
             circles_completed: 0,
             paid_on_time: 0,
@@ -498,6 +527,19 @@ fn vault_close(env: &Env, c: &mut Circle) -> i128 {
     t.balance(&me) - before
 }
 
+/// Save the name a member wants others to see (on their Savings Passport).
+fn set_person_name(env: &Env, who: &Address, name: &String) {
+    if name.len() == 0 {
+        return;
+    }
+    if name.len() > MAX_PERSON_NAME_LEN {
+        panic_with_error!(env, Error::NameTooLong);
+    }
+    let mut pp = load_passport(env, who);
+    pp.name = name.clone();
+    save_passport(env, &pp);
+}
+
 fn add(env: &Env, a: i128, b: i128) -> i128 {
     a.checked_add(b).unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
 }
@@ -523,6 +565,7 @@ fn new_round(env: &Env, c: &Circle, idx: u32, now: u64) -> Round {
         pot: 0,
         shortfall: 0,
         recovered: 0,
+        forfeited: false,
     }
 }
 
@@ -532,7 +575,7 @@ fn position_of(env: &Env, c: &Circle, who: &Address) -> u32 {
         .unwrap_or_else(|| panic_with_error!(env, Error::NotMember))
 }
 
-fn do_join(env: &Env, mut c: Circle, member: Address) {
+fn do_join(env: &Env, mut c: Circle, member: Address, member_name: Option<String>) {
     let circle_id = c.id;
     if c.status != Status::Open {
         panic_with_error!(env, Error::NotOpen);
@@ -570,6 +613,9 @@ fn do_join(env: &Env, mut c: Circle, member: Address) {
         },
     );
     add_member_circle(env, &member, circle_id);
+    if let Some(n) = member_name {
+        set_person_name(env, &member, &n);
+    }
     let mut pp = load_passport(env, &member);
     pp.circles_joined += 1;
     save_passport(env, &pp);
@@ -614,6 +660,7 @@ impl AjoContract {
         max_members: u32,
         deposit: i128,
         yield_pool: Option<Address>,
+        member_name: Option<String>,
     ) -> u32 {
         creator.require_auth();
         bump_instance(&env);
@@ -668,16 +715,17 @@ impl AjoContract {
         save_circle(&env, &c);
         CircleCreated { circle_id: id, creator: creator.clone(), amount, max_members }.publish(&env);
         // the creator is always member #1 and receives the first pot
-        do_join(&env, c, creator);
+        do_join(&env, c, creator, member_name);
         id
     }
 
     /// Join an open circle. Takes the security deposit.
-    pub fn join(env: Env, circle_id: u32, member: Address) {
+    /// `member_name`: optionally save the name other members will see.
+    pub fn join(env: Env, circle_id: u32, member: Address, member_name: Option<String>) {
         member.require_auth();
         bump_instance(&env);
         let c = load_circle(&env, circle_id);
-        do_join(&env, c, member);
+        do_join(&env, c, member, member_name);
     }
 
     /// Leave a circle that has not started yet. The deposit is refunded.
@@ -776,96 +824,138 @@ impl AjoContract {
             panic_with_error!(&env, Error::PayoutNotDue);
         }
 
-        // charge missing members from their deposits
-        for i in 0..c.members.len() {
-            if r.states.get(i).unwrap() != PayState::Unpaid {
-                continue;
+        // The collector did not pay in their own round: no pot for them.
+        // Everyone who paid gets their money back; nobody's deposit is touched,
+        // because nobody is left short by this round.
+        let ridx = position_of(&env, &c, &r.recipient);
+        let mut paid_out_to_recipient: i128 = 0;
+        if r.states.get(ridx).unwrap() == PayState::Unpaid {
+            let token = token::Client::new(&env, &c.token);
+            let me = env.current_contract_address();
+            if r.pot > 0 {
+                vault_out(&env, &mut c, r.pot);
             }
-            let who = c.members.get(i).unwrap();
-            let mut m = load_member(&env, circle_id, &who);
-            let covered = if m.deposit_left >= c.amount { c.amount } else { m.deposit_left };
-            let short = sub(&env, c.amount, covered);
-            m.deposit_left = sub(&env, m.deposit_left, covered);
-            m.missed += 1;
-            m.debt = add(&env, m.debt, short);
-            save_member(&env, circle_id, &m);
-            let mut pp = load_passport(&env, &who);
-            pp.missed += 1;
-            save_passport(&env, &pp);
-            r.pot = add(&env, r.pot, covered);
-            r.shortfall = add(&env, r.shortfall, short);
-            r.states.set(i, if short == 0 { PayState::Covered } else { PayState::Short });
-            Missed { circle_id, member: who, round: c.round, covered, shortfall: short }
-                .publish(&env);
-        }
-
-        let recipient = r.recipient.clone();
-        let token = token::Client::new(&env, &c.token);
-        let me = env.current_contract_address();
-
-        // The recipient is owed whatever this round's pot is short.
-        let mut rm = load_member(&env, circle_id, &recipient);
-        rm.credit = add(&env, rm.credit, r.shortfall);
-        // Settle the recipient's own debt against their own credit first.
-        let net = if rm.debt < rm.credit { rm.debt } else { rm.credit };
-        rm.debt -= net;
-        rm.credit -= net;
-        // Anything the recipient still owes comes out of their pot, so missing a
-        // round never pays: the money goes to the people they shorted.
-        let recover = if rm.debt < r.pot { rm.debt } else { r.pot };
-        rm.debt -= recover;
-        rm.received = true;
-        save_member(&env, circle_id, &rm);
-        r.recovered = recover;
-
-        if r.pot > 0 {
-            vault_out(&env, &mut c, r.pot);
-        }
-        let to_recipient = r.pot - recover;
-        if to_recipient > 0 {
-            token.transfer(&me, &recipient, &to_recipient);
-        }
-        // repay creditors in seat order
-        let mut left = recover;
-        for a in c.members.iter() {
-            if left == 0 {
-                break;
+            for i in 0..c.members.len() {
+                let who = c.members.get(i).unwrap();
+                match r.states.get(i).unwrap() {
+                    PayState::Paid => {
+                        token.transfer(&me, &who, &c.amount);
+                        Refunded { circle_id, member: who, round: c.round, amount: c.amount }.publish(&env);
+                    }
+                    PayState::Unpaid => {
+                        let mut m = load_member(&env, circle_id, &who);
+                        m.missed += 1;
+                        save_member(&env, circle_id, &m);
+                        let mut pp = load_passport(&env, &who);
+                        pp.missed += 1;
+                        save_passport(&env, &pp);
+                        r.states.set(i, PayState::Missed);
+                        Missed { circle_id, member: who, round: c.round, covered: 0, shortfall: 0 }.publish(&env);
+                    }
+                    _ => {}
+                }
             }
-            if a == recipient {
-                continue;
+            let recipient = r.recipient.clone();
+            let mut rm = load_member(&env, circle_id, &recipient);
+            rm.received = true; // the turn is used up
+            save_member(&env, circle_id, &rm);
+            r.forfeited = true;
+            r.paid_out = true;
+            save_round(&env, circle_id, &r);
+            Forfeited { circle_id, recipient, round: c.round, refunded: r.pot }.publish(&env);
+        } else {
+            // charge missing members from their deposits
+            for i in 0..c.members.len() {
+                if r.states.get(i).unwrap() != PayState::Unpaid {
+                    continue;
+                }
+                let who = c.members.get(i).unwrap();
+                let mut m = load_member(&env, circle_id, &who);
+                let covered = if m.deposit_left >= c.amount { c.amount } else { m.deposit_left };
+                let short = sub(&env, c.amount, covered);
+                m.deposit_left = sub(&env, m.deposit_left, covered);
+                m.missed += 1;
+                m.debt = add(&env, m.debt, short);
+                save_member(&env, circle_id, &m);
+                let mut pp = load_passport(&env, &who);
+                pp.missed += 1;
+                save_passport(&env, &pp);
+                r.pot = add(&env, r.pot, covered);
+                r.shortfall = add(&env, r.shortfall, short);
+                r.states.set(i, if short == 0 { PayState::Covered } else { PayState::Short });
+                Missed { circle_id, member: who, round: c.round, covered, shortfall: short }
+                    .publish(&env);
             }
-            let mut cm = load_member(&env, circle_id, &a);
-            if cm.credit > 0 {
-                let x = if cm.credit < left { cm.credit } else { left };
-                cm.credit -= x;
-                left -= x;
-                save_member(&env, circle_id, &cm);
-                token.transfer(&me, &a, &x);
-                Repaid { circle_id, from: recipient.clone(), to: a.clone(), amount: x }.publish(&env);
+
+            let recipient = r.recipient.clone();
+            let token = token::Client::new(&env, &c.token);
+            let me = env.current_contract_address();
+
+            // The recipient is owed whatever this round's pot is short.
+            let mut rm = load_member(&env, circle_id, &recipient);
+            rm.credit = add(&env, rm.credit, r.shortfall);
+            // Settle the recipient's own debt against their own credit first.
+            let net = if rm.debt < rm.credit { rm.debt } else { rm.credit };
+            rm.debt -= net;
+            rm.credit -= net;
+            // Anything the recipient still owes comes out of their pot, so missing a
+            // round never pays: the money goes to the people they shorted.
+            let recover = if rm.debt < r.pot { rm.debt } else { r.pot };
+            rm.debt -= recover;
+            rm.received = true;
+            save_member(&env, circle_id, &rm);
+            r.recovered = recover;
+
+            if r.pot > 0 {
+                vault_out(&env, &mut c, r.pot);
             }
-        }
-        if left > 0 {
-            // nobody left to repay (should not happen): it stays with the recipient
-            token.transfer(&me, &recipient, &left);
-        }
-        r.paid_out = true;
-        save_round(&env, circle_id, &r);
+            let to_recipient = r.pot - recover;
+            if to_recipient > 0 {
+                token.transfer(&me, &recipient, &to_recipient);
+            }
+            // repay creditors in seat order
+            let mut left = recover;
+            for a in c.members.iter() {
+                if left == 0 {
+                    break;
+                }
+                if a == recipient {
+                    continue;
+                }
+                let mut cm = load_member(&env, circle_id, &a);
+                if cm.credit > 0 {
+                    let x = if cm.credit < left { cm.credit } else { left };
+                    cm.credit -= x;
+                    left -= x;
+                    save_member(&env, circle_id, &cm);
+                    token.transfer(&me, &a, &x);
+                    Repaid { circle_id, from: recipient.clone(), to: a.clone(), amount: x }.publish(&env);
+                }
+            }
+            if left > 0 {
+                // nobody left to repay (should not happen): it stays with the recipient
+                token.transfer(&me, &recipient, &left);
+            }
+            r.paid_out = true;
+            save_round(&env, circle_id, &r);
 
-        let mut rp = load_passport(&env, &recipient);
-        rp.pots_received += 1;
-        save_passport(&env, &rp);
+            let mut rp = load_passport(&env, &recipient);
+            rp.pots_received += 1;
+            save_passport(&env, &rp);
 
-        c.total_paid_out = add(&env, c.total_paid_out, r.pot);
-        c.total_shortfall = add(&env, c.total_shortfall, r.shortfall);
-        c.total_recovered = add(&env, c.total_recovered, recover);
-        PaidOut {
-            circle_id,
-            recipient,
-            round: c.round,
-            pot: r.pot,
-            shortfall: r.shortfall,
+            c.total_paid_out = add(&env, c.total_paid_out, r.pot);
+            c.total_shortfall = add(&env, c.total_shortfall, r.shortfall);
+            c.total_recovered = add(&env, c.total_recovered, recover);
+            PaidOut {
+                circle_id,
+                recipient,
+                round: c.round,
+                pot: r.pot,
+                shortfall: r.shortfall,
+            }
+            .publish(&env);
+            paid_out_to_recipient = to_recipient;
         }
-        .publish(&env);
 
         let next = c.round + 1;
         if next >= c.members.len() {
@@ -914,7 +1004,7 @@ impl AjoContract {
             save_round(&env, circle_id, &nr);
             save_circle(&env, &c);
         }
-        r.pot
+        paid_out_to_recipient
     }
 
     /// Ask another member to swap payout turns with you. Both seats must still be
@@ -983,6 +1073,16 @@ impl AjoContract {
         drop_swaps_of(&env, circle_id, &requester);
         drop_swaps_of(&env, circle_id, &member);
         Swapped { circle_id, a: requester, b: member, seat_a: j, seat_b: i }.publish(&env);
+    }
+
+    /// Set or change the name other members see for you.
+    pub fn set_name(env: Env, who: Address, name: String) {
+        who.require_auth();
+        bump_instance(&env);
+        if name.len() == 0 {
+            panic_with_error!(&env, Error::NameTooLong);
+        }
+        set_person_name(&env, &who, &name);
     }
 
     /// Withdraw your pending swap request, or decline one made to you.

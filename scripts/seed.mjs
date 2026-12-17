@@ -105,6 +105,7 @@ const createHash = await call(creator, AJO, "create_circle", [
   u32(4),
   nativeToScVal(20n * unit, { type: "i128" }),
   xdr.ScVal.scvVoid(), // no Blend yield for this demo circle
+  nativeToScVal(names[0], { type: "string" }),
 ]);
 let id;
 for (let i = 0; i < 15 && id === undefined; i++) {
@@ -115,7 +116,7 @@ for (let i = 0; i < 15 && id === undefined; i++) {
 console.log(`create  circle #${id} ${createHash}`);
 
 for (const [i, p] of rest.entries()) {
-  console.log(`join    ${names[i + 1].padEnd(8)} ${await call(p, AJO, "join", [u32(id), addr(p.publicKey())])}`);
+  console.log(`join    ${names[i + 1].padEnd(8)} ${await call(p, AJO, "join", [u32(id), addr(p.publicKey()), nativeToScVal(names[i + 1], { type: "string" })])}`);
 }
 console.log(`start   ${await call(creator, AJO, "start", [u32(id)])}`);
 for (const [i, p] of people.entries()) {

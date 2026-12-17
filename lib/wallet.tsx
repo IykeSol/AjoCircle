@@ -31,6 +31,16 @@ type WalletState = {
 
 const Ctx = createContext<WalletState | null>(null);
 const KIND_KEY = "ajo.wallet.kind";
+const NAME_KEY = (addr: string) => `turnpot.name.${addr}`;
+
+/** The name this device's user typed at sign-up (saved on-chain on their first create or join). */
+export function localName(addr: string | null | undefined): string | null {
+  if (!addr || typeof window === "undefined") return null;
+  return localStorage.getItem(NAME_KEY(addr));
+}
+export function rememberName(addr: string, name: string) {
+  if (name.trim()) localStorage.setItem(NAME_KEY(addr), name.trim().slice(0, 32));
+}
 
 let kitPromise: Promise<SmartAccountKit> | null = null;
 function getKit() {
@@ -134,13 +144,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setBusy("Creating your passkey account");
     try {
       const kit = await getKit();
-      const r = await kit.createWallet("Turnpot", name || "Ajo member", { autoSubmit: true });
+      const r = await kit.createWallet("Turnpot", name || "Ajo member", { autoSubmit: true, nickname: name || undefined });
       if (r.submitResult && !r.submitResult.success) {
         const er = r.submitResult.error as unknown;
         throw new Error(typeof er === "string" ? er : (er as { message?: string })?.message || "Could not create the account");
       }
       if (!kit.contractId) await kit.connectWallet({ contractId: r.contractId, credentialId: r.credentialId });
       localStorage.setItem(KIND_KEY, "passkey");
+      rememberName(r.contractId, name);
       setSigner(passkeySigner(kit, r.contractId));
       return r.contractId;
     } catch (e) {

@@ -31,6 +31,7 @@ export enum PayState {
   Paid = 1,
   Covered = 2,
   Short = 3,
+  Missed = 4,
 }
 
 export type Circle = {
@@ -69,6 +70,7 @@ export type Round = {
   pot: bigint;
   shortfall: bigint;
   recovered: bigint;
+  forfeited: boolean;
 };
 
 export type Member = {
@@ -84,6 +86,7 @@ export type Member = {
 
 export type Passport = {
   address: string;
+  name: string;
   circles_joined: number;
   circles_completed: number;
   paid_on_time: number;
@@ -236,7 +239,16 @@ function normCircle(c: Circle): Circle {
   };
 }
 function normRound(r: Round): Round {
-  return { ...r, index: Number(r.index), states: r.states.map(Number), recovered: BigInt(r.recovered ?? 0) };
+  return { ...r, index: Number(r.index), states: r.states.map(Number), recovered: BigInt(r.recovered ?? 0), forfeited: Boolean(r.forfeited) };
+}
+
+const optStr = (v?: string | null) => (v && v.trim() ? a.str(v.trim().slice(0, 32)) : xdr.ScVal.scvVoid());
+
+/** Show a person's chosen name if they set one, else a short address. */
+export function nameOf(addr: string, passports?: Record<string, { name?: string } | undefined>, me?: string | null): string {
+  if (me && addr === me) return "You";
+  const n = passports?.[addr]?.name;
+  return n && n.trim() ? n : `${addr.slice(0, 4)}…${addr.slice(-4)}`;
 }
 
 // ---------- reads ----------
@@ -388,7 +400,7 @@ export const actions = {
     invoke(signer, TUSDC_ID, "faucet", [a.addr(to)], onStep),
   create: (
     s: Signer,
-    p: { name: string; amount: bigint; periodSecs: number; maxMembers: number; deposit: bigint; earn?: boolean },
+    p: { name: string; amount: bigint; periodSecs: number; maxMembers: number; deposit: bigint; earn?: boolean; myName?: string | null },
     onStep?: Parameters<typeof invoke>[4],
   ) =>
     invoke(
@@ -404,11 +416,14 @@ export const actions = {
         a.u32(p.maxMembers),
         a.i128(p.deposit),
         p.earn ? a.addr(BLEND_POOL) : xdr.ScVal.scvVoid(),
+        optStr(p.myName),
       ],
       onStep,
     ),
-  join: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
-    invoke(s, AJO_ID, "join", [a.u32(id), a.addr(s.address)], onStep),
+  join: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4], myName?: string | null) =>
+    invoke(s, AJO_ID, "join", [a.u32(id), a.addr(s.address), optStr(myName)], onStep),
+  setName: (s: Signer, name: string, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "set_name", [a.addr(s.address), a.str(name.trim().slice(0, 32))], onStep),
   leave: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
     invoke(s, AJO_ID, "leave", [a.u32(id), a.addr(s.address)], onStep),
   start: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) => invoke(s, AJO_ID, "start", [a.u32(id)], onStep),

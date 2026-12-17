@@ -54,6 +54,7 @@ const STAMP: Record<PayState, { label: string; cls: string }> = {
   [PayState.Paid]: { label: "Paid", cls: "border-leaf text-leaf bg-leaf/5" },
   [PayState.Covered]: { label: "Covered by deposit", cls: "border-ochre text-ochre bg-ochre/5" },
   [PayState.Short]: { label: "Missed, pot paid short", cls: "border-clay text-clay bg-clay/5" },
+  [PayState.Missed]: { label: "Missed on their own turn: lost the pot", cls: "border-dashed border-clay text-clay" },
 };
 
 /** A rubber-stamp mark, like the collector's card. */
@@ -75,6 +76,8 @@ export function Stamp({ state, tag, seed = 0, size = 40, animate = false }: { st
         "DEP"
       ) : state === PayState.Short ? (
         "!"
+      ) : state === PayState.Missed ? (
+        "✕"
       ) : (
         tag
       )}

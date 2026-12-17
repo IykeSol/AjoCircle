@@ -48,11 +48,11 @@ for (const p of people) {
 
 const [a, b] = people;
 const before = await Promise.all(people.map((p) => read(ids.blend_usdc, "balance", [addr(p.publicKey())])));
-const h = await call(a, ids.ajo, "create_circle", [addr(a.publicKey()), nativeToScVal("Blend earning test", { type: "string" }), addr(ids.blend_usdc), nativeToScVal(10n * UNIT, { type: "i128" }), nativeToScVal(300n, { type: "u64" }), u32(2), nativeToScVal(10n * UNIT, { type: "i128" }), nativeToScVal(ids.blend_pool, { type: "address" })]);
+const h = await call(a, ids.ajo, "create_circle", [addr(a.publicKey()), nativeToScVal("Blend earning test", { type: "string" }), addr(ids.blend_usdc), nativeToScVal(10n * UNIT, { type: "i128" }), nativeToScVal(300n, { type: "u64" }), u32(2), nativeToScVal(10n * UNIT, { type: "i128" }), nativeToScVal(ids.blend_pool, { type: "address" }), nativeToScVal("Adaeze", { type: "string" })]);
 let id;
 for (let i = 0; i < 15 && !id; i++) { const t = await server.getTransaction(h); if (t.status === "SUCCESS") id = Number(scValToNative(t.returnValue)); else await new Promise((r) => setTimeout(r, 1000)); }
 console.log("create  circle", id, h);
-console.log("join   ", await call(b, ids.ajo, "join", [u32(id), addr(b.publicKey())]));
+console.log("join   ", await call(b, ids.ajo, "join", [u32(id), addr(b.publicKey()), nativeToScVal("Emeka", { type: "string" })]));
 console.log("start  ", await call(a, ids.ajo, "start", [u32(id)]));
 for (let round = 0; round < 2; round++) {
   for (const p of people) console.log("pay    ", await call(p, ids.ajo, "contribute", [u32(id), addr(p.publicKey())]));

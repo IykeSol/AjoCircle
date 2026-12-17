@@ -12,7 +12,7 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 - Live demo: https://turnpot-app.vercel.app
 - GitHub: https://github.com/IykeSol/AjoCircle
 - Demo video: <paste your YouTube link>
-- Ajo contract (testnet): https://stellar.expert/explorer/testnet/contract/CAN7JGKKJ6V7QWDH7CEHCNAPBEM4P67OHVAQXJ5KHSLGGXWLGKX4WIZ3
+- Ajo contract (testnet): https://stellar.expert/explorer/testnet/contract/CAUJOUVTI335HWHA27T5YKP2NIAWGPMDLFNHLR7RFDOP44WLNEEJPHAI
 
 ## Description
 
@@ -22,7 +22,7 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 
 - **Sign up with a fingerprint.** Passkey smart accounts (OpenZeppelin, via smart-account-kit). No seed phrase, no app to install.
 - **Members never pay fees.** A Vercel function sponsors every transaction. It is allow-listed: it only pays for Turnpot calls and never authorizes anything itself.
-- **Missed payments are covered.** Each member puts down a deposit. A miss is paid from it automatically, so the person collecting still gets the full pot. If a deposit runs out, the gap becomes a debt that is taken out of the defaulter's own pot and repaid to whoever was shorted, so missing a round never pays.
+- **Defaulting never pays.** A missed share is covered from the member's deposit. Skip your own turn and you lose the pot: everyone who paid that round is refunded. Miss someone else's round and the gap comes out of your own pot later.
 - **Savings Passport.** The contract keeps a permanent record per person across every circle: paid on time, missed, circles finished, pots collected, paid for others. Anyone can check a stranger's record before letting them in.
 - **Swap turns.** Members can trade payout seats, only if both agree and only for turns not yet started.
 - **Pay for someone.** Family abroad can pay a member's share straight into the pot.
@@ -30,7 +30,7 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 - **Reminders on WhatsApp and SMS.** One tap writes a reminder naming who still owes and when the round closes.
 - **Receipts.** Every action links to the public Stellar explorer.
 
-**Built with.** Soroban (Rust, soroban-sdk 30, 30 passing tests), Stellar CLI, OpenZeppelin smart accounts + smart-account-kit, Blend v2 lending pool, @stellar/stellar-sdk 17, Next.js 16 on Vercel (free tier), public Stellar testnet RPC. No database, no separate backend.
+**Built with.** Soroban (Rust, soroban-sdk 30, 32 passing tests), Stellar CLI, OpenZeppelin smart accounts + smart-account-kit, Blend v2 lending pool, @stellar/stellar-sdk 17, Next.js 16 on Vercel (free tier), public Stellar testnet RPC. No database, no separate backend.
 
 **Status.** Live on Stellar testnet with test USDC (no value; new accounts get 100 free). Tested end to end on a real phone with passkeys. Not built yet: fully automatic reminders (needs a paid SMS/WhatsApp service). See "Status" in the README for what is and is not verified.
 

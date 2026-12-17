@@ -5,6 +5,7 @@ import { actions, ajo, createdCircleId, getUsdc } from "@/lib/ajo";
 import { BLEND_USDC } from "@/lib/config";
 import { money, naira, toUnits } from "@/lib/format";
 import { useSignIn } from "@/components/SignIn";
+import { localName } from "@/lib/wallet";
 import { useTx } from "@/components/useTx";
 import { Button, Card, Field, Notice, inputCls } from "@/components/ui";
 
@@ -73,7 +74,7 @@ export default function CreatePage() {
       }
     }
     const r = await tx.run("Creating your circle", (onStep) =>
-      actions.create(signer, { name: name.trim() || "Our Ajo", amount: parsed.a, periodSecs: period, maxMembers: people, deposit: parsed.d, earn }, onStep),
+      actions.create(signer, { name: name.trim() || "Our Ajo", amount: parsed.a, periodSecs: period, maxMembers: people, deposit: parsed.d, earn, myName: localName(signer.address) }, onStep),
     );
     if (r) {
       window.dispatchEvent(new Event("ajo:refresh"));

@@ -6,7 +6,7 @@ Millions of people in Nigeria and across West Africa save through Ajo: every mem
 
 Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: Turnpot pays every network fee.
 
-**Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/5](https://turnpot-app.vercel.app/c/5), Blend earning circle: [/c/6](https://turnpot-app.vercel.app/c/6), missed-round repayment: [/c/4](https://turnpot-app.vercel.app/c/4)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
+**Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/2](https://turnpot-app.vercel.app/c/2), Blend earning circle: [/c/3](https://turnpot-app.vercel.app/c/3), defaulter loses their turn: [/c/1](https://turnpot-app.vercel.app/c/1)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
 
 > Everything runs on **Stellar testnet**. All money is **test USDC** (Blend's testnet USDC) with no value. New accounts get 100 free.
 
@@ -14,9 +14,9 @@ Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase,
 
 | What | ID |
 |---|---|
-| Ajo circle contract | [`CAN7JGKKJ6V7QWDH7CEHCNAPBEM4P67OHVAQXJ5KHSLGGXWLGKX4WIZ3`](https://stellar.expert/explorer/testnet/contract/CAN7JGKKJ6V7QWDH7CEHCNAPBEM4P67OHVAQXJ5KHSLGGXWLGKX4WIZ3) |
+| Ajo circle contract | [`CAUJOUVTI335HWHA27T5YKP2NIAWGPMDLFNHLR7RFDOP44WLNEEJPHAI`](https://stellar.expert/explorer/testnet/contract/CAUJOUVTI335HWHA27T5YKP2NIAWGPMDLFNHLR7RFDOP44WLNEEJPHAI) |
 | Test USDC (Blend testnet USDC, used by all circles) | [`CAQCFVLO…RCJU`](https://stellar.expert/explorer/testnet/contract/CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU) |
-| tUSDC (our first test token, kept for older circles) | [`CCY6H2BHKJJLQQOEYISU5L5G6GXQAALYJFZP6BYZ7BH7MAFKUVNC24NR`](https://stellar.expert/explorer/testnet/contract/CCY6H2BHKJJLQQOEYISU5L5G6GXQAALYJFZP6BYZ7BH7MAFKUVNC24NR) |
+| tUSDC (our first test token, kept for older circles) | [`CAK7RHFDFWFPGWZHKGNFQPVEYWYZ46VHGUITTQ5ZL7SCSGIUWWQ4GY2D`](https://stellar.expert/explorer/testnet/contract/CAK7RHFDFWFPGWZHKGNFQPVEYWYZ46VHGUITTQ5ZL7SCSGIUWWQ4GY2D) |
 | Fee sponsor account | [`GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ`](https://stellar.expert/explorer/testnet/account/GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ) |
 
 **Earn while you wait, against Blend's real testnet pool** (`npm run yield:e2e`, run on an earlier contract version with the same vault code):
@@ -109,9 +109,14 @@ Members get Blend's testnet USDC from `/api/usdc` (100 at a time) out of the spo
 Risk, stated plainly: if Blend froze the pool, an earning circle could not pay out until it unfroze. That is why it is opt-in per circle and pools must be approved.
 | `get_circle`, `get_round`, `get_round_status`, `get_member`, `get_members`, `list_circles`, `circles_of`, `circle_count` | anyone | Reads. |
 
-Events: `created`, `joined`, `left`, `started`, `paid`, `paidfor`, `missed`, `payout`, `repaid`, `yield`, `swapask`, `swapped`, `completed`, `withdrew`.
+Events: `created`, `joined`, `left`, `started`, `paid`, `paidfor`, `missed`, `payout`, `repaid`, `forfeit`, `refund`, `yield`, `swapask`, `swapped`, `completed`, `withdrew`.
 
-**Missing a round never pays.** Every unpaid share the deposit cannot cover becomes a *debt* on the member who missed and a *credit* for the member whose pot was short. When the defaulter's own turn comes, their debt is taken out of their pot and paid straight back to the people they shorted (in seat order), and the debt is cleared. Example: 2 people, 200 a round, 70 deposit. Ade misses round 1, so Bola collects 270 (short 130). In round 2 Ade's 400 pot pays 130 to Bola and 270 to Ade. Both end exactly where they started (`defaulter_does_not_profit_deposit_70_share_200`, and on testnet with `node scripts/fairness-e2e.mjs`). The one case no contract can recover: someone who collects early and then stops paying has no future pot to take from. Their deposit covers what it can, and the rest stays on their public Savings Passport and as "owes" on the circle page. The app defaults the deposit to one full payment and warns when it is smaller.
+**Defaulting never pays.** Two rules work together:
+
+1. *Skip your own turn and you lose the pot.* If the person collecting has not paid in their own round when it ends, they get nothing: everyone who paid that round gets their money straight back, and nobody's deposit is touched. Example: 2 people, 200 a round, 70 deposit. Round 1: Bola pays and collects; Ade misses, so his 70 deposit goes to Bola (270). Round 2 is Ade's turn but Ade does not pay: Bola's 200 goes back to Bola and Ade gets nothing. Ade ends down his 70 deposit, Bola up 70 (`your_case_2_people_200_share_70_deposit_person_2_never_pays`, and on testnet with `node scripts/fairness-e2e.mjs`).
+2. *Miss someone else's round and you repay it from your own pot.* An unpaid share the deposit cannot cover becomes a debt on the member who missed and a credit for the member whose pot was short. If the defaulter catches up and pays on their own turn, the debt comes out of their pot and goes straight to the people they shorted (`defaulter_does_not_profit_deposit_70_share_200`, `recovery_repays_several_people_in_order`).
+
+The one case no contract can recover: someone who collects early and then stops paying has no future pot to take from. Their deposit covers what it can; the rest stays on their public Savings Passport and as "owes" on the circle page. The app defaults the deposit to one full payment and warns when it is smaller.
 
 **When a deposit is too small.** If a member misses a round and their remaining deposit is less than the contribution, the contract takes what is left, pays the pot short, marks that member `Short` for the round, and adds the gap to `total_shortfall`. It does not revert. Reverting would freeze the whole circle because of one person, and the people who did pay would never get their turn. The shortfall is visible to every member on the circle page.
 
@@ -120,7 +125,7 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 ## Status
 
 **Works, verified on testnet**
-- Contract with 28 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
+- Contract with 30 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
 - One money everywhere: test USDC (the asset Blend lends), 100 free at sign-up and on tap from `/api/usdc`, with an automatically refilled stock. The earlier tUSDC token (public `faucet`) is still deployed for circles made before the switch.
 - Fee-sponsoring relay: full circle lifecycle run through it by `npm run seed`.
 - Swaps and pay-for-someone run on testnet by `npm run seed`.
@@ -174,7 +179,7 @@ Environment variables (`.env.example`):
 Other commands:
 
 ```bash
-npm run test:contracts          # cargo test: all 30 contract tests
+npm run test:contracts          # cargo test: all 32 contract tests
 bash scripts/deploy.sh          # build + deploy both contracts to testnet, writes .env.local
 npm run seed                    # with the app running: demo circle through the relay
 node scripts/passkey-e2e.mjs    # with the app running: passkey account + signed call

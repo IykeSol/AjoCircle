@@ -62,11 +62,12 @@ fn circle_with(s: &Setup, n: u32, max: u32, deposit: i128) -> (u32, std::vec::Ve
         &max,
         &deposit,
         &None,
+        &None,
     );
     let mut members = std::vec![creator];
     for _ in 1..n {
         let m = funded(s);
-        s.ajo.join(&id, &m);
+        s.ajo.join(&id, &m, &None);
         members.push(m);
     }
     (id, members)
@@ -166,7 +167,7 @@ fn join_after_start_rejected() {
     let (id, _members) = circle_with(&s, 2, 4, 0);
     s.ajo.start(&id);
     let late = funded(&s);
-    assert_err!(s.ajo.try_join(&id, &late), Error::NotOpen);
+    assert_err!(s.ajo.try_join(&id, &late, &None), Error::NotOpen);
 }
 
 #[test]
@@ -174,9 +175,9 @@ fn join_full_and_duplicate_rejected() {
     let s = setup();
     let (id, members) = circle_with(&s, 2, 2, 0);
     let extra = funded(&s);
-    assert_err!(s.ajo.try_join(&id, &extra), Error::CircleFull);
+    assert_err!(s.ajo.try_join(&id, &extra, &None), Error::CircleFull);
     let (id2, members2) = circle_with(&s, 2, 3, 0);
-    assert_err!(s.ajo.try_join(&id2, &members2[1]), Error::AlreadyMember);
+    assert_err!(s.ajo.try_join(&id2, &members2[1], &None), Error::AlreadyMember);
     let _ = members;
 }
 
@@ -290,9 +291,9 @@ fn invalid_params_rejected() {
     let s = setup();
     let c = funded(&s);
     let n = String::from_str(&s.env, "x");
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &0, &WEEK, &3, &0, &None), Error::InvalidAmount);
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &10, &3, &0, &None), Error::InvalidPeriod);
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &WEEK, &13, &0, &None), Error::InvalidMemberCount);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &0, &WEEK, &3, &0, &None, &None), Error::InvalidAmount);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &10, &3, &0, &None, &None), Error::InvalidPeriod);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &WEEK, &13, &0, &None, &None), Error::InvalidMemberCount);
 }
 
 #[test]
@@ -509,11 +510,12 @@ fn yield_circle(s: &Setup, pool: &Address, n: u32, deposit: i128) -> (u32, std::
         &n,
         &deposit,
         &Some(pool.clone()),
+        &None,
     );
     let mut m = std::vec![creator];
     for _ in 1..n {
         let x = funded(s);
-        s.ajo.join(&id, &x);
+        s.ajo.join(&id, &x, &None);
         m.push(x);
     }
     (id, m)
@@ -576,7 +578,7 @@ fn yield_pool_must_be_approved() {
     let pool = s.env.register(mockpool::MockPool, (s.token_id.clone(),));
     let c = funded(&s);
     assert_err!(
-        s.ajo.try_create_circle(&c, &String::from_str(&s.env, "x"), &s.token_id, &AMOUNT, &WEEK, &2, &0, &Some(pool.clone())),
+        s.ajo.try_create_circle(&c, &String::from_str(&s.env, "x"), &s.token_id, &AMOUNT, &WEEK, &2, &0, &Some(pool.clone()), &None),
         Error::PoolNotAllowed
     );
     s.ajo.set_pool(&pool, &true);
@@ -597,11 +599,11 @@ fn leave_yield_circle_refunds_from_pool() {
 
 fn custom_circle(s: &Setup, n: u32, amount: i128, deposit: i128) -> (u32, std::vec::Vec<Address>) {
     let creator = funded(s);
-    let id = s.ajo.create_circle(&creator, &String::from_str(&s.env, "c"), &s.token_id, &amount, &WEEK, &n, &deposit, &None);
+    let id = s.ajo.create_circle(&creator, &String::from_str(&s.env, "c"), &s.token_id, &amount, &WEEK, &n, &deposit, &None, &None);
     let mut m = std::vec![creator];
     for _ in 1..n {
         let x = funded(s);
-        s.ajo.join(&id, &x);
+        s.ajo.join(&id, &x, &None);
         m.push(x);
     }
     (id, m)
@@ -682,13 +684,67 @@ fn default_after_collecting_stays_on_record() {
 }
 
 #[test]
-fn recipient_missing_own_round_just_gets_less() {
+fn collector_who_skips_own_round_forfeits_and_payers_are_refunded() {
     let s = setup();
-    let (id, m) = custom_circle(&s, 2, 200 * UNIT, 0);
+    let start = 1_000 * UNIT;
+    let (id, m) = custom_circle(&s, 3, 200 * UNIT, 200 * UNIT);
     s.ajo.start(&id);
+    // round 1: seat 1 is collecting but does not pay; seats 2 and 3 do
     s.ajo.contribute(&id, &m[1]);
+    s.ajo.contribute(&id, &m[2]);
     s.env.ledger().set_timestamp(1_000_000 + WEEK);
-    assert_eq!(s.ajo.payout(&id), 200 * UNIT);
-    let me = s.ajo.get_member(&id, &m[0]);
-    assert_eq!((me.debt, me.credit), (0, 0));
+    assert_eq!(s.ajo.payout(&id), 0);
+    let r = s.ajo.get_round(&id, &0);
+    assert!(r.forfeited);
+    assert_eq!(r.states.get(0).unwrap(), PayState::Missed);
+    // payers got their 200 back, nobody's deposit was touched, the collector got nothing
+    assert_eq!(s.token.balance(&m[1]), start - 200 * UNIT);
+    assert_eq!(s.token.balance(&m[2]), start - 200 * UNIT);
+    assert_eq!(s.token.balance(&m[0]), start - 200 * UNIT);
+    assert_eq!(s.ajo.get_member(&id, &m[0]).deposit_left, 200 * UNIT);
+    assert_eq!(s.ajo.get_passport(&m[0]).missed, 1);
+    assert_eq!(s.ajo.get_circle(&id).round, 1);
+}
+
+#[test]
+fn your_case_2_people_200_share_70_deposit_person_2_never_pays() {
+    let s = setup();
+    let start = 1_000 * UNIT;
+    let (id, m) = custom_circle(&s, 2, 200 * UNIT, 70 * UNIT);
+    let (bola, ade) = (&m[0], &m[1]);
+    s.ajo.start(&id);
+    // round 1: Bola pays and collects; Ade misses (his 70 deposit is used)
+    s.ajo.contribute(&id, bola);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    assert_eq!(s.ajo.payout(&id), 270 * UNIT);
+    // round 2: Ade's turn, but Ade does not pay. Bola's 200 goes back to Bola.
+    s.ajo.contribute(&id, bola);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK * 2 + 1);
+    assert_eq!(s.ajo.payout(&id), 0);
+    assert!(s.ajo.get_round(&id, &1).forfeited);
+    s.ajo.withdraw_deposit(&id, bola);
+    // the defaulter ends down his deposit; the honest member ends up by it
+    assert_eq!(s.token.balance(ade), start - 70 * UNIT);
+    assert_eq!(s.token.balance(bola), start + 70 * UNIT);
+    assert_eq!(s.token.balance(&s.contract), 0);
+}
+
+#[test]
+fn names_show_on_passport() {
+    let s = setup();
+    let ngozi = funded(&s);
+    let name = String::from_str(&s.env, "Ngozi from Aba");
+    let id = s.ajo.create_circle(&ngozi, &String::from_str(&s.env, "c"), &s.token_id, &AMOUNT, &WEEK, &3, &0, &None, &Some(name.clone()));
+    assert_eq!(s.ajo.get_passport(&ngozi).name, name);
+    let kofi = funded(&s);
+    s.ajo.join(&id, &kofi, &Some(String::from_str(&s.env, "Kofi")));
+    assert_eq!(s.ajo.get_passport(&kofi).name, String::from_str(&s.env, "Kofi"));
+    // joining without a name keeps the old one
+    let (id2, _) = circle_with(&s, 1, 2, 0);
+    s.ajo.join(&id2, &kofi, &None);
+    assert_eq!(s.ajo.get_passport(&kofi).name, String::from_str(&s.env, "Kofi"));
+    s.ajo.set_name(&kofi, &String::from_str(&s.env, "Uncle Kofi"));
+    assert_eq!(s.ajo.get_passport(&kofi).name, String::from_str(&s.env, "Uncle Kofi"));
+    assert_err!(s.ajo.try_set_name(&kofi, &String::from_str(&s.env, "a name that is far too long for anyone")), Error::NameTooLong);
+    assert_eq!(s.ajo.get_passport(&funded(&s)).name, String::from_str(&s.env, ""));
 }

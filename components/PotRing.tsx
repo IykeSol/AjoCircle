@@ -1,8 +1,8 @@
-import { initials, short } from "@/lib/format";
 
 /** Members seated around the pot in payout order. The current recipient glows palm. */
 export function PotRing({
   members,
+  labels,
   current,
   received,
   me,
@@ -10,6 +10,7 @@ export function PotRing({
   sub,
 }: {
   members: string[];
+  labels: string[];
   current: number | null;
   received: boolean[];
   me?: string | null;
@@ -56,8 +57,8 @@ export function PotRing({
             >
               {i + 1}
             </div>
-            <div className="mt-1 whitespace-nowrap font-mono text-[11px] text-ink-soft">
-              {me === m ? "you" : initials(m) + " " + short(m, 2).slice(-2)}
+            <div className="mt-1 whitespace-nowrap text-[11px] font-medium text-ink-soft">
+              {labels[i]?.length > 10 ? labels[i].slice(0, 9) + "…" : labels[i]}
             </div>
           </div>
         );

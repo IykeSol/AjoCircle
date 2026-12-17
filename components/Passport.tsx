@@ -42,7 +42,7 @@ export function PassportCard({ p, name }: { p: Passport; name?: string }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="font-mono text-cap uppercase tracking-[0.18em] text-card/60">Savings passport</p>
-            <p className="mt-1 font-display text-h3">{name ?? short(p.address, 5)}</p>
+            <p className="mt-1 font-display text-h3">{name ?? (p.name || short(p.address, 5))}</p>
             <p className="font-mono text-cap text-card/60">{short(p.address, 8)}</p>
           </div>
           <TrustSeal t={t} />

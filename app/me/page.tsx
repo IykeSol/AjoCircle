@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import { ajo, getUsdc, PayState, Status, unitOf, type Circle, type Passport, type Round } from "@/lib/ajo";
 import { TUSDC_ID } from "@/lib/config";
 import { PassportCard } from "@/components/Passport";
+import { actions } from "@/lib/ajo";
+import { localName, rememberName } from "@/lib/wallet";
+import { useTx } from "@/components/useTx";
+import { inputCls } from "@/components/ui";
 import { countdown, money, short } from "@/lib/format";
 import { useWallet } from "@/lib/wallet";
 import { useSignIn } from "@/components/SignIn";
@@ -66,7 +70,8 @@ export default function MePage() {
       <Balance addr={w.address} />
       {pp && (
         <div className="mt-6">
-          <PassportCard p={pp} name="Your passport" />
+          <NameCard current={pp.name} addr={w.address} onSaved={(n) => setPp({ ...pp, name: n })} />
+          <PassportCard p={pp} name={pp.name ? `${pp.name}'s passport` : "Your passport"} />
           <ShareRecord addr={w.address} />
         </div>
       )}
@@ -187,5 +192,52 @@ function Balance({ addr }: { addr: string }) {
       {old > 0n && <p className="text-cap text-ink-soft">Also {money(old, "tUSDC")} for circles made before the switch to USDC.</p>}
       {msg && <p className="text-cap text-clay">{msg}</p>}
     </div>
+  );
+}
+
+function NameCard({ current, addr, onSaved }: { current: string; addr: string; onSaved: (n: string) => void }) {
+  const { ensureSigner } = useSignIn();
+  const tx = useTx();
+  const [editing, setEditing] = useState(!current);
+  const [name, setName] = useState(current || localName(addr) || "");
+  if (!editing) {
+    return (
+      <p className="mb-3 text-sm text-ink-soft">
+        Your circles see you as <strong className="text-ink">{current}</strong>.{" "}
+        <button className="text-indigo underline underline-offset-4" onClick={() => setEditing(true)}>Change</button>
+      </p>
+    );
+  }
+  return (
+    <form
+      className="mb-4 grid gap-2 rounded-card border-[1.5px] border-palm/40 bg-card p-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const n = name.trim().slice(0, 32);
+        if (!n) return;
+        let s;
+        try {
+          s = await ensureSigner();
+        } catch {
+          return;
+        }
+        const r = await tx.run("Saving your name", (o) => actions.setName(s, n, o));
+        if (r) {
+          rememberName(addr, n);
+          onSaved(n);
+          setEditing(false);
+        }
+      }}
+    >
+      <label htmlFor="my-name" className="font-medium">What should people in your circles call you?</label>
+      <p className="text-sm text-ink-soft">Shown on the card, the ring and receipts instead of a code. Saved on your Savings Passport.</p>
+      <div className="flex gap-2">
+        <input id="my-name" className={`${inputCls} min-w-0 flex-1`} value={name} maxLength={32} placeholder="e.g. Iyke" onChange={(e) => setName(e.target.value)} />
+        <button type="submit" disabled={tx.busy || !name.trim()} className="shrink-0 rounded-ctl bg-indigo px-4 text-sm font-medium text-card disabled:bg-line disabled:text-ink-soft">
+          {tx.busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {tx.view}
+    </form>
   );
 }

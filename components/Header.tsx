@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { useWallet } from "@/lib/wallet";
+import { localName, useWallet } from "@/lib/wallet";
 import { ajo } from "@/lib/ajo";
 import { money, short } from "@/lib/format";
 import { useSignIn } from "./SignIn";
@@ -52,7 +52,7 @@ export function Header() {
               aria-expanded={menu}
             >
               <span className="size-2 rounded-full bg-leaf" />
-              <span className="font-mono">{short(w.address, 3)}</span>
+              <span className={localName(w.address) ? "font-medium" : "font-mono"}>{localName(w.address)?.split(" ")[0].slice(0, 12) || short(w.address, 3)}</span>
               {bal !== null && <span className="hidden font-mono text-cap opacity-75 sm:inline">{money(bal)}</span>}
             </button>
           ) : (
