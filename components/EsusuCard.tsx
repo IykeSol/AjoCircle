@@ -46,7 +46,7 @@ export function EsusuCard() {
           </div>
           <div className="text-right">
             <p className="font-mono text-cap text-ink-soft">each week</p>
-            <p className="font-display text-lead">20 tUSDC</p>
+            <p className="font-display text-lead">20 USDC</p>
           </div>
         </div>
         <table className="mt-5 w-full border-collapse">

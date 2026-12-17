@@ -1,7 +1,7 @@
 // End-to-end test of the passkey path, with a SOFTWARE authenticator standing in
 // for Face ID / fingerprint. Same code path as the app:
 //   smart-account-kit creates a passkey smart account -> deploy goes through /api/relay
-//   faucet -> create_circle signed by the passkey -> relay pays the fee.
+//   test USDC -> create_circle signed by the passkey -> relay pays the fee.
 // Run the app first (npm run dev), then: node scripts/passkey-e2e.mjs
 
 import { webcrypto, createHash, randomBytes } from "node:crypto";
@@ -142,11 +142,16 @@ async function call(contract, method, args) {
   return body.data.hash;
 }
 
-console.log("2. faucet", await call(TUSDC, "faucet", [new Address(me).toScVal()]));
+{
+  const r = await fetch(`${APP}/api/usdc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ to: me }) });
+  const j = await r.json();
+  if (!j.success) throw new Error("usdc: " + j.message);
+  console.log("2. test USDC", j.data.hash);
+}
 const h = await call(AJO, "create_circle", [
   new Address(me).toScVal(),
   nativeToScVal("Passkey test circle", { type: "string" }),
-  new Address(TUSDC).toScVal(),
+  new Address(ids.blend_usdc).toScVal(),
   nativeToScVal(10n * 10_000_000n, { type: "i128" }),
   nativeToScVal(300n, { type: "u64" }),
   nativeToScVal(3, { type: "u32" }),

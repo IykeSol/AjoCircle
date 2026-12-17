@@ -32,7 +32,7 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 
 **Built with.** Soroban (Rust, soroban-sdk 30, 26 passing tests), Stellar CLI, OpenZeppelin smart accounts + smart-account-kit, Blend v2 lending pool, @stellar/stellar-sdk 17, Next.js 16 on Vercel (free tier), public Stellar testnet RPC. No database, no separate backend.
 
-**Status.** Live on Stellar testnet with a test stablecoin (tUSDC, no value). Tested end to end on a real phone with passkeys. Not built yet: fully automatic reminders (needs a paid SMS/WhatsApp service). See "Status" in the README for what is and is not verified.
+**Status.** Live on Stellar testnet with test USDC (no value; new accounts get 100 free). Tested end to end on a real phone with passkeys. Not built yet: fully automatic reminders (needs a paid SMS/WhatsApp service). See "Status" in the README for what is and is not verified.
 
 ## Tags / track
 Stellar, Soroban, Passkeys, Smart accounts, Fee sponsorship, Financial inclusion, Africa, Savings, ROSCA

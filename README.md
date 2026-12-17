@@ -8,14 +8,15 @@ Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase,
 
 **Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/3](https://turnpot-app.vercel.app/c/3), Blend earning circle: [/c/1](https://turnpot-app.vercel.app/c/1)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
 
-> Everything runs on **Stellar testnet**. tUSDC is a test token with no value.
+> Everything runs on **Stellar testnet**. All money is **test USDC** (Blend's testnet USDC) with no value. New accounts get 100 free.
 
 ## Deployed on testnet
 
 | What | ID |
 |---|---|
 | Ajo circle contract | [`CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW`](https://stellar.expert/explorer/testnet/contract/CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW) |
-| tUSDC test token (with faucet) | [`CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT`](https://stellar.expert/explorer/testnet/contract/CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT) |
+| Test USDC (Blend testnet USDC, used by all circles) | [`CAQCFVLO…RCJU`](https://stellar.expert/explorer/testnet/contract/CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU) |
+| tUSDC (our first test token, kept for older circles) | [`CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT`](https://stellar.expert/explorer/testnet/contract/CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT) |
 | Fee sponsor account | [`GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ`](https://stellar.expert/explorer/testnet/account/GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ) |
 
 **Earn while you wait, against Blend's real testnet pool** (current contract, `npm run yield:e2e`):
@@ -67,7 +68,8 @@ flowchart LR
   U -- "3. POST {func, auth}" --> R["/api/relay<br/>Vercel function"]
   R -- "4. allow-list check,<br/>re-simulate, sign as source,<br/>pay fee" --> RPC
   RPC --> A[Ajo contract]
-  A -- transfer --> T[tUSDC token]
+  A -- transfer --> T[test USDC]
+  A -. earning circles .-> B[Blend pool]
   A -. events .-> RPC
   U -- "reads: state + events" --> RPC
 ```
@@ -117,7 +119,7 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 
 **Works, verified on testnet**
 - Contract with 24 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
-- tUSDC test token with a public `faucet` (500 tUSDC, 5 minute cooldown per address).
+- One money everywhere: test USDC (the asset Blend lends), 100 free at sign-up and on tap from `/api/usdc`, with an automatically refilled stock. The earlier tUSDC token (public `faucet`) is still deployed for circles made before the switch.
 - Fee-sponsoring relay: full circle lifecycle run through it by `npm run seed`.
 - Swaps and pay-for-someone run on testnet by `npm run seed`.
 - Earn while you wait: 4 contract tests with a mock pool (supply, payout withdrawals, missed payment, leaving, equal interest split, approved pools only) plus a full 2-round circle against Blend's real testnet pool (`npm run yield:e2e`).

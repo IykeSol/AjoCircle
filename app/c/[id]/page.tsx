@@ -9,7 +9,7 @@ import { useTx } from "@/components/useTx";
 import { PotRing } from "@/components/PotRing";
 import { STATUS_CLS, STATUS_WORD } from "@/components/RecentCircles";
 import { Nudge, reminderText } from "@/components/Nudge";
-import { EXPLORER } from "@/lib/config";
+import { BLEND_USDC, EXPLORER } from "@/lib/config";
 import { AddrLink, Button, Card, Notice, Skeleton, Stamp, TxLink, inputCls } from "@/components/ui";
 import { TrustChip } from "@/components/Passport";
 
@@ -179,8 +179,8 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
               current={c.status === Status.Active ? c.round : null}
               received={members.map((m) => m.received)}
               me={me}
-              centre={money(c.status === Status.Active && cur ? (cur.pot > 0n ? cur.pot : pot) : pot, U).replace(" tUSDC", "")}
-              sub={c.status === Status.Active && cur ? `tUSDC in round ${c.round + 1}` : "tUSDC pot each round"}
+              centre={money(c.status === Status.Active && cur ? (cur.pot > 0n ? cur.pot : pot) : pot, U).replace(` ${U}`, "")}
+              sub={c.status === Status.Active && cur ? `${U} in round ${c.round + 1}` : `${U} pot each round`}
             />
             <div>
               {c.status === Status.Open && (
@@ -251,7 +251,7 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                           );
                         })}
                         <td className="hidden py-2 text-right font-mono text-sm sm:table-cell">
-                          {money(m.deposit_left, U).replace(" tUSDC", "")}
+                          {money(m.deposit_left, U).replace(` ${U}`, "")}
                           {m.missed > 0 && <span className="block text-[11px] text-clay">missed {m.missed}</span>}
                         </td>
                       </tr>
@@ -432,8 +432,8 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                 <span className="text-ink-soft">Your test balance</span>
                 <span className="font-mono">{bal === null ? "…" : money(bal, U)}</span>
               </p>
-              {needsFunds && <p className="mt-2 text-sm text-clay">Not enough tUSDC for this. Grab some free test money.</p>}
-              {c.yield_pool ? (
+              {needsFunds && <p className="mt-2 text-sm text-clay">Not enough {U} for this. Grab some free test money.</p>}
+              {c.token === BLEND_USDC ? (
                 <Button tone="quiet" className="mt-2" onClick={() => act("Getting 100 test USDC", (s) => getUsdc(s.address))}>Get test USDC</Button>
               ) : (
                 <Button tone="quiet" className="mt-2" onClick={() => act("Getting 500 test tUSDC", (s, o) => actions.faucet(s, s.address, o))}>Get test tUSDC</Button>

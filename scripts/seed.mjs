@@ -4,7 +4,7 @@
 //   APP_URL=https://your-app.vercel.app npm run seed
 //
 // It makes 3 throwaway testnet keys (funded by Friendbot so their accounts exist),
-// gets them tUSDC from the faucet, creates a 5-minute circle, has everyone join,
+// gets them test USDC from /api/usdc, creates a 5-minute circle, has everyone join,
 // starts it and pays round 1. No XLM is spent by these keys: the sponsor pays.
 
 import {
@@ -19,6 +19,9 @@ import {
   rpc,
   scValToNative,
   Address,
+  Asset,
+  Horizon,
+  Operation,
   xdr,
 } from "@stellar/stellar-sdk";
 import { readFileSync, existsSync } from "node:fs";
@@ -28,7 +31,7 @@ const PASS = "Test SDF Network ; September 2015";
 const RPC = "https://soroban-testnet.stellar.org";
 const ids = existsSync("contracts.testnet.json") ? JSON.parse(readFileSync("contracts.testnet.json", "utf8")) : {};
 const AJO = process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || ids.ajo;
-const TUSDC = process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || ids.tusdc;
+const USDC = process.env.NEXT_PUBLIC_BLEND_USDC || ids.blend_usdc;
 const SPONSOR = process.env.NEXT_PUBLIC_SPONSOR_ADDRESS || ids.sponsor;
 const server = new rpc.Server(RPC);
 
@@ -48,11 +51,11 @@ async function call(kp, contract, method, args) {
     if (who !== kp.publicKey()) throw new Error(`${method} needs auth from ${who}`);
     auth.push(await authorizeEntry(e, kp, sim.latestLedger + 120, PASS));
   }
-  const res = await fetch(`${APP}/api/relay`, {
+  const res = await retry(() => fetch(`${APP}/api/relay`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ func: tx.operations[0].func.toXDR("base64"), auth: auth.map((a) => a.toXDR("base64")) }),
-  });
+  }));
   const body = await res.json();
   if (!body.success) throw new Error(`${method}: ${body.message || body.error}`);
   return body.data.hash;
@@ -76,9 +79,19 @@ const people = names.map(() => Keypair.random());
 console.log("Funding demo accounts with Friendbot…");
 await Promise.all(people.map((p) => friendbot(p.publicKey())));
 
+// regular (G) accounts need a USDC trustline; passkey accounts do not
+const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
+const retry = async (f, n = 6) => { for (let i = 0; ; i++) { try { return await f(); } catch (e) { if (i >= n) throw e; await new Promise((r) => setTimeout(r, 3000)); } } };
+const USDC_ASSET = new Asset("USDC", "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56");
 for (const [i, p] of people.entries()) {
-  const h = await call(p, TUSDC, "faucet", [addr(p.publicKey())]);
-  console.log(`faucet  ${names[i].padEnd(8)} ${h}`);
+  const acct = await retry(() => horizon.loadAccount(p.publicKey()));
+  const t = new TransactionBuilder(acct, { fee: "1000", networkPassphrase: PASS }).addOperation(Operation.changeTrust({ asset: USDC_ASSET })).setTimeout(60).build();
+  t.sign(p);
+  await retry(() => horizon.submitTransaction(t));
+  const r = await retry(() => fetch(`${APP}/api/usdc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ to: p.publicKey() }) }));
+  const j = await r.json();
+  if (!j.success) throw new Error(`usdc: ${j.message}`);
+  console.log(`usdc    ${names[i].padEnd(8)} ${j.data.hash}`);
 }
 
 const [creator, ...rest] = people;
@@ -86,7 +99,7 @@ const unit = 10_000_000n;
 const createHash = await call(creator, AJO, "create_circle", [
   addr(creator.publicKey()),
   nativeToScVal("Demo: Ariaria Market Ajo", { type: "string" }),
-  addr(TUSDC),
+  addr(USDC),
   nativeToScVal(20n * unit, { type: "i128" }),
   nativeToScVal(300n, { type: "u64" }),
   u32(4),

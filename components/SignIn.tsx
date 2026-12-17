@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useWallet } from "@/lib/wallet";
-import { actions, type Signer } from "@/lib/ajo";
+import { getUsdc, type Signer } from "@/lib/ajo";
 import { Button, Notice, inputCls } from "./ui";
 
 type Ctx = { ensureSigner: () => Promise<Signer>; open: () => void };
@@ -73,8 +73,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
     try {
       const addr = await w.createPasskey(name.trim());
       // free test money arrives in the background; the header balance refreshes itself
-      actions
-        .faucet(null, addr)
+      getUsdc(addr)
         .then(() => window.dispatchEvent(new Event("ajo:refresh")))
         .catch(() => {});
     } catch {

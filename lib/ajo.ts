@@ -1,5 +1,5 @@
 "use client";
-// Talks to the Ajo and tUSDC contracts through Stellar's public testnet RPC.
+// Talks to the Ajo contract and the test USDC token through Stellar's public testnet RPC.
 // Reads are simulations. Writes are simulated here, the user signs only their own
 // authorization entry, and /api/relay pays the fee and submits.
 
@@ -124,7 +124,7 @@ const ERRORS: Record<number, string> = {
 };
 const TOKEN_ERRORS: Record<number, string> = {
   1: "Amounts cannot be negative.",
-  2: "Not enough tUSDC. Tap “Get test tUSDC” first.",
+  2: "Not enough tUSDC for this older circle. Tap “Get test tUSDC” on the circle page.",
   3: "Not allowed to spend that much.",
   4: "You just got test tUSDC. Try the tap again in 5 minutes.",
 };
@@ -275,7 +275,8 @@ export const ajo = {
     ]);
     return { bRate: BigInt(r.data.b_rate), apr: supplyApr(r, Number(cfg.bstop_rate)) };
   },
-  balance: async (who: string) => BigInt(await read<bigint>(TUSDC_ID, "balance", [a.addr(who)])),
+  /** Test USDC balance: the one money new circles use. */
+  balance: async (who: string) => BigInt(await read<bigint>(BLEND_USDC, "balance", [a.addr(who)])),
 };
 
 type BlendReserve = {
@@ -390,7 +391,7 @@ export const actions = {
       [
         a.addr(s.address),
         a.str(p.name),
-        a.addr(p.earn ? BLEND_USDC : TUSDC_ID),
+        a.addr(BLEND_USDC), // one money for every new circle; earning only adds the Blend pool
         a.i128(p.amount),
         a.u64(p.periodSecs),
         a.u32(p.maxMembers),

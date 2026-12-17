@@ -75,7 +75,7 @@ export default function Home() {
               </Link>
               <ButtonLink href="/join" tone="light">Join with a link</ButtonLink>
             </div>
-            <p className="mt-6 text-sm text-card/65">Free to try. Runs on a test network with play money (tUSDC).</p>
+            <p className="mt-6 text-sm text-card/65">Free to try. Runs on a test network with play money (test USDC).</p>
           </div>
           <EsusuCard />
         </div>
@@ -217,7 +217,7 @@ function MissedLedger() {
       </ul>
       <div className="mt-4 flex items-center justify-between">
         <span className="text-sm text-ink-soft">Pot to Ama, in full</span>
-        <span className="font-display text-h3">80 tUSDC</span>
+        <span className="font-display text-h3">80 USDC</span>
       </div>
     </div>
   );

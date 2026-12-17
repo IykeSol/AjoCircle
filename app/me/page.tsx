@@ -2,10 +2,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ajo, getUsdc, PayState, Status, unitOf, type Circle, type Passport, type Round } from "@/lib/ajo";
-import { BLEND_USDC } from "@/lib/config";
+import { TUSDC_ID } from "@/lib/config";
 import { PassportCard } from "@/components/Passport";
 import { countdown, money, short } from "@/lib/format";
-import { actions } from "@/lib/ajo";
 import { useWallet } from "@/lib/wallet";
 import { useSignIn } from "@/components/SignIn";
 import { CircleRow } from "@/components/RecentCircles";
@@ -139,15 +138,15 @@ function ShareRecord({ addr }: { addr: string }) {
 }
 
 function Balance({ addr }: { addr: string }) {
-  const [bal, setBal] = useState<bigint | null>(null);
   const [usdc, setUsdc] = useState<bigint | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [old, setOld] = useState<bigint>(0n);
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     const load = () => {
-      ajo.balance(addr).then((b) => live && setBal(b)).catch(() => {});
-      ajo.balanceOf(BLEND_USDC, addr).then((b) => live && setUsdc(b)).catch(() => live && setUsdc(0n));
+      ajo.balance(addr).then((b) => live && setUsdc(b)).catch(() => live && setUsdc(0n));
+      ajo.balanceOf(TUSDC_ID, addr).then((b) => live && setOld(b)).catch(() => {});
     };
     load();
     // a new account's free test money lands a few seconds after sign-up
@@ -159,39 +158,33 @@ function Balance({ addr }: { addr: string }) {
       window.removeEventListener("ajo:refresh", load);
     };
   }, [addr]);
-  async function get(kind: "tusdc" | "usdc") {
-    setBusy(kind);
-    setMsg(null);
-    try {
-      if (kind === "tusdc") await actions.faucet(null, addr);
-      else await getUsdc(addr);
-      window.dispatchEvent(new Event("ajo:refresh"));
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
   return (
-    <div className="mt-4 grid gap-2 rounded-card border border-line bg-card px-4 py-3">
+    <div className="mt-4 grid gap-1 rounded-card border border-line bg-card px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="text-sm">
           <span className="text-ink-soft">Test balance </span>
-          <span className="font-mono text-ink">{bal === null ? "…" : money(bal)}</span>
+          <span className="font-mono text-ink">{usdc === null ? "…" : money(usdc)}</span>
         </p>
-        <button className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50" disabled={!!busy} onClick={() => get("tusdc")}>
-          {busy === "tusdc" ? "Adding…" : "Get 500 test tUSDC"}
+        <button
+          className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMsg(null);
+            try {
+              await getUsdc(addr);
+              window.dispatchEvent(new Event("ajo:refresh"));
+            } catch (e) {
+              setMsg((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Sending…" : "Get 100 test USDC"}
         </button>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t-[1.5px] border-dashed border-line pt-2">
-        <p className="text-sm">
-          <span className="text-ink-soft">For earning circles </span>
-          <span className="font-mono text-ink">{usdc === null ? "…" : money(usdc, "USDC")}</span>
-        </p>
-        <button className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50" disabled={!!busy} onClick={() => get("usdc")}>
-          {busy === "usdc" ? "Sending…" : "Get 100 test USDC"}
-        </button>
-      </div>
+      {old > 0n && <p className="text-cap text-ink-soft">Also {money(old, "tUSDC")} for circles made before the switch to USDC.</p>}
       {msg && <p className="text-cap text-clay">{msg}</p>}
     </div>
   );

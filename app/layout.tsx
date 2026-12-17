@@ -5,7 +5,7 @@ import { WalletProvider } from "@/lib/wallet";
 import { SignInProvider } from "@/components/SignIn";
 import { Header } from "@/components/Header";
 import { BottomNav } from "@/components/BottomNav";
-import { AJO_ID, EXPLORER, TUSDC_ID } from "@/lib/config";
+import { AJO_ID, BLEND_USDC, EXPLORER } from "@/lib/config";
 
 const display = Young_Serif({ weight: "400", subsets: ["latin"], variable: "--font-young-serif", display: "swap" });
 const sans = Schibsted_Grotesk({ subsets: ["latin"], variable: "--font-schibsted", display: "swap" });
@@ -32,12 +32,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <footer className="mt-24 border-t border-line">
               <div className="mx-auto grid max-w-[1120px] gap-3 px-5 py-8 text-sm text-ink-soft sm:grid-cols-[1fr_auto]">
                 <p>
-                  Turnpot runs on Stellar <strong className="font-medium text-ink">testnet</strong>. tUSDC is a test token with no value. Built for Stellar Hacks: Full Orbit.
+                  Turnpot runs on Stellar <strong className="font-medium text-ink">testnet</strong>. Test USDC is play money with no value. Built for Stellar Hacks: Full Orbit.
                 </p>
                 <p className="font-mono text-cap">
                   <a className="underline decoration-dashed underline-offset-4" href={`${EXPLORER}/contract/${AJO_ID}`} target="_blank" rel="noreferrer">Circle contract</a>
                   {"  ·  "}
-                  <a className="underline decoration-dashed underline-offset-4" href={`${EXPLORER}/contract/${TUSDC_ID}`} target="_blank" rel="noreferrer">tUSDC</a>
+                  <a className="underline decoration-dashed underline-offset-4" href={`${EXPLORER}/contract/${BLEND_USDC}`} target="_blank" rel="noreferrer">Test USDC</a>
                 </p>
               </div>
             </footer>

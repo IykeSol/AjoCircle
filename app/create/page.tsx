@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { actions, ajo, createdCircleId, getUsdc } from "@/lib/ajo";
-import { BLEND_USDC, TUSDC_ID } from "@/lib/config";
+import { BLEND_USDC } from "@/lib/config";
 import { money, naira, toUnits } from "@/lib/format";
 import { useSignIn } from "@/components/SignIn";
 import { useTx } from "@/components/useTx";
@@ -37,7 +37,7 @@ export default function CreatePage() {
   useEffect(() => {
     ajo.blendReserve().then((r) => setApr(r.apr)).catch(() => setApr(null));
   }, []);
-  const unit = earn ? "USDC" : "tUSDC";
+  const unit = "USDC";
   const [short, setShort] = useState<string | null>(null);
   const [topping, setTopping] = useState(false);
 
@@ -65,7 +65,7 @@ export default function CreatePage() {
     // check the creator can cover their own deposit before asking for a signature
     setShort(null);
     if (parsed.d > 0n) {
-      const have = await ajo.balanceOf(earn ? BLEND_USDC : TUSDC_ID, signer.address).catch(() => null);
+      const have = await ajo.balanceOf(BLEND_USDC, signer.address).catch(() => null);
       if (have !== null && have < parsed.d) {
         setShort(signer.address);
         return setFormErr(`Your deposit is ${money(parsed.d, unit)} but you have ${money(have, unit)}.`);
@@ -152,7 +152,7 @@ export default function CreatePage() {
               <span className="font-medium">Earn while you wait</span>
               {apr !== null && <span className="ml-2 rounded-full bg-leaf/10 px-2 py-0.5 font-mono text-cap text-leaf">about {(apr * 100).toFixed(1)}% a year now</span>}
               <span className="mt-1 block text-sm text-ink-soft">
-                Deposits and payments sit in Blend, a lending pool on Stellar, until they are paid out. The interest is split equally between everyone at the end. Uses Blend&apos;s test USDC: get some free on your dashboard.
+                Deposits and payments sit in Blend, a lending pool on Stellar, until they are paid out. The interest is split equally between everyone at the end. Same test USDC as every circle; nothing extra to get.
               </span>
             </span>
           </label>
@@ -169,8 +169,7 @@ export default function CreatePage() {
                 onClick={async () => {
                   setTopping(true);
                   try {
-                    if (earn) await getUsdc(short);
-                    else await actions.faucet(null, short);
+                    await getUsdc(short);
                     window.dispatchEvent(new Event("ajo:refresh"));
                     setFormErr(null);
                     setShort(null);
@@ -181,7 +180,7 @@ export default function CreatePage() {
                   }
                 }}
               >
-                {topping ? "Getting it…" : earn ? "Get 100 test USDC" : "Get 500 test tUSDC"}
+                {topping ? "Getting it…" : "Get 100 test USDC"}
               </button>
             )}
           </Notice>
@@ -215,8 +214,8 @@ export default function CreatePage() {
           </dl>
           <p className="mt-4 border-t-[1.5px] border-dashed border-line pt-3 text-cap text-ink-soft">
             {earn
-              ? "Uses Blend's testnet USDC, play money with no value. Interest comes from real borrowers on Blend's test pool; the rate changes all the time."
-              : "tUSDC is play money on the Stellar test network. New accounts get 500 tUSDC free."}
+              ? "Test USDC is play money with no value. Interest comes from real borrowers on Blend's test pool; the rate changes all the time."
+              : "Test USDC is play money on the Stellar test network, with no value. New accounts get 100 free."}
           </p>
         </Card>
       </aside>
