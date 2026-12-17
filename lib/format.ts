@@ -11,9 +11,10 @@ export function fromUnits(v: bigint | number | string): number {
   return Number(BigInt(v)) / Number(UNIT);
 }
 
-export function money(v: bigint | number | string): string {
+export function money(v: bigint | number | string, unit = "tUSDC"): string {
   const n = fromUnits(v);
-  return `${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })} tUSDC`;
+  const digits = n !== 0 && Math.abs(n) < 0.01 ? 7 : 2;
+  return `${n.toLocaleString("en-NG", { maximumFractionDigits: digits })} ${unit}`;
 }
 
 export function naira(v: bigint | number | string): string {

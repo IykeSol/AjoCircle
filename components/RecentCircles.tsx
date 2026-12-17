@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ajo, Status, type Circle } from "@/lib/ajo";
+import { ajo, Status, unitOf, type Circle } from "@/lib/ajo";
 import { money, periodLabel } from "@/lib/format";
 import { Notice, Skeleton } from "./ui";
 
@@ -18,13 +18,16 @@ export const STATUS_CLS: Record<Status, string> = {
 
 export function CircleRow({ c }: { c: Circle }) {
   return (
-    <Link href={`/c/${c.id}`} className="group ledger-rule grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-4 hover:bg-card/60 sm:grid-cols-[60px_1fr_auto_auto]">
+    <Link href={`/c/${c.id}`} className="group ledger-rule grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-4 hover:bg-card/60 sm:grid-cols-[60px_1fr_auto_auto_auto]">
       <span className="hidden font-mono text-sm text-ink-soft sm:block">#{c.id}</span>
       <span>
         <span className="font-medium group-hover:underline underline-offset-4">{c.name || `Circle #${c.id}`}</span>
         <span className="block text-sm text-ink-soft">
-          {money(c.amount)} {periodLabel(Number(c.period_secs))} · {c.members.length} of {c.max_members} people
+          {money(c.amount, unitOf(c))} {periodLabel(Number(c.period_secs))} · {c.members.length} of {c.max_members} people
         </span>
+      </span>
+      <span className="hidden sm:block">
+        {c.yield_pool && <span className="rounded-full border border-leaf/50 px-2.5 py-0.5 font-mono text-[11px] text-leaf">Earning</span>}
       </span>
       <span className={`hidden rounded-full border px-2.5 py-0.5 font-mono text-[11px] sm:inline ${STATUS_CLS[c.status]}`}>
         {STATUS_WORD[c.status]}

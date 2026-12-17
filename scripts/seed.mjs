@@ -19,6 +19,7 @@ import {
   rpc,
   scValToNative,
   Address,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { readFileSync, existsSync } from "node:fs";
 
@@ -90,6 +91,7 @@ const createHash = await call(creator, AJO, "create_circle", [
   nativeToScVal(300n, { type: "u64" }),
   u32(4),
   nativeToScVal(20n * unit, { type: "i128" }),
+  xdr.ScVal.scvVoid(), // no Blend yield for this demo circle
 ]);
 let id;
 for (let i = 0; i < 15 && id === undefined; i++) {

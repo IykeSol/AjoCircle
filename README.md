@@ -6,7 +6,7 @@ Millions of people in Nigeria and across West Africa save through Ajo: every mem
 
 Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: Turnpot pays every network fee.
 
-**Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/1](https://turnpot-app.vercel.app/c/1)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
+**Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/3](https://turnpot-app.vercel.app/c/3), Blend earning circle: [/c/1](https://turnpot-app.vercel.app/c/1)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
 
 > Everything runs on **Stellar testnet**. tUSDC is a test token with no value.
 
@@ -14,11 +14,21 @@ Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase,
 
 | What | ID |
 |---|---|
-| Ajo circle contract | [`CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW`](https://stellar.expert/explorer/testnet/contract/CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW) |
-| tUSDC test token (with faucet) | [`CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV`](https://stellar.expert/explorer/testnet/contract/CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV) |
+| Ajo circle contract | [`CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW`](https://stellar.expert/explorer/testnet/contract/CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW) |
+| tUSDC test token (with faucet) | [`CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT`](https://stellar.expert/explorer/testnet/contract/CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT) |
 | Fee sponsor account | [`GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ`](https://stellar.expert/explorer/testnet/account/GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ) |
 
-Real testnet transactions on the current contract, all fee-sponsored through `/api/relay`:
+**Earn while you wait, against Blend's real testnet pool** (current contract, `npm run yield:e2e`):
+
+| Step | Transaction |
+|---|---|
+| Yield circle created (creator's deposit supplied to Blend) | [`ac9fd1bc…`](https://stellar.expert/explorer/testnet/tx/ac9fd1bcd6d395eeaa5539173bdba4d3b2213112ec6a1f6bdc65286f11ec062a) |
+| Contribution supplied to Blend | [`5720d1c1…`](https://stellar.expert/explorer/testnet/tx/5720d1c1ecd147aef5ba43984f95db317f7da00c09339e3a877f3fb10352c454) |
+| Round 1 payout (pot withdrawn from Blend, then paid) | [`d0977d08…`](https://stellar.expert/explorer/testnet/tx/d0977d080b610d6d0e96244379c4916bb951acac6ed397f496e724e63c0264a0) |
+| Final payout, everything withdrawn, interest split | [`80b5b833…`](https://stellar.expert/explorer/testnet/tx/80b5b83398e0d87d48fcf9f7aae94423e2ee6e4cbe7892f0adce97b1d4949580) |
+| Member takes deposit + interest share back | [`36928c5c…`](https://stellar.expert/explorer/testnet/tx/36928c5ca7b5a922a7589a62609fd1656cc8cb44137888fe3398d698da829636) |
+
+Core flow on the previous contract version (same rules, before yield), all fee-sponsored through `/api/relay`:
 
 | Step | Transaction |
 |---|---|
@@ -44,7 +54,9 @@ Saving circles on a blockchain are not a new idea. Turnpot focuses on the parts 
 | **Swap turns** | A member asks another to trade seats. Happens only if they accept, only for turns not yet started. Past pay stamps move with the person. | School fees, rent and weddings do not wait for your seat number. |
 | **Pay for someone** | `contribute_for`: anyone can pay a member's share. The member keeps a clean record; the helper's passport records the help. | Remittances from family abroad go straight into the pot. |
 | **Deposit covers misses** | A missed share comes from the member's deposit. If that runs out, the pot is paid short and the shortfall is recorded. | One missing person never freezes everyone else's money. |
-| **Reminders + install** | Add the round deadline to your phone calendar; install Turnpot on your home screen. | Fewer misses, feels like an app. |
+| **Earn while you wait** | Opt-in per circle. Deposits and contributions are supplied to Blend's lending pool on Stellar and withdrawn exactly when a payout is due. At the end, all interest is split equally between members. | The pot no longer sits idle for weeks. |
+| **Reminders** | One tap writes a WhatsApp or SMS reminder naming who still owes, how much and when the round closes. Calendar reminder too. | Ajo groups already live on WhatsApp. |
+| **Installable** | Add Turnpot to your home screen. | Feels like an app. |
 
 ## How it works
 
@@ -83,6 +95,16 @@ flowchart LR
 | `contribute_for(id, payer, member)` | payer | Pays a member's share for this round. Member gets the on-time credit. |
 | `request_swap(id, from, to)` / `accept_swap(id, member, requester)` / `cancel_swap(id, member)` | members | Trade payout seats, only for seats whose turn has not started. |
 | `get_passport(address)`, `get_swaps(id)` | anyone | Savings record and open swap requests. |
+| `create_circle(..., yield_pool)` | creator | Pass an approved Blend pool to make it an earning circle (token must be that pool's asset). |
+| `set_pool(pool, allowed)` / `pool_allowed(pool)` | admin / anyone | Approve Blend pools. Only approved pools can hold circle money. |
+
+### Earn while you wait (Blend)
+
+`contracts/ajo/src/vault.rs` talks to [Blend v2](https://github.com/blend-capital/blend-contracts-v2) pools. For an earning circle every token the contract receives (deposits at join, contributions) is supplied with `submit(Supply)`; the contract pre-authorizes the pool's `transfer` pull with `authorize_as_current_contract`. Right before paying anything out (a pot, a leaver's refund) it withdraws exactly that amount with `submit(Withdraw)`. All circles share one Blend position, so each circle tracks its own bTokens (measured as the position delta on every supply and withdraw). When the last round pays out, the circle's remaining bTokens are withdrawn in two passes (the first accrues interest, the second picks it up), and everything above the members' remaining deposits is **split equally** and added to their deposits. Testnet pool: Blend's `TestnetV2` (`CCEBVDYM…44HGF`), USDC reserve.
+
+Members get Blend's testnet USDC from `/api/usdc` (100 at a time), which the sponsor stocks from Blend's public testnet faucet (`node scripts/fund-usdc.mjs`).
+
+Risk, stated plainly: if Blend froze the pool, an earning circle could not pay out until it unfroze. That is why it is opt-in per circle and pools must be approved.
 | `get_circle`, `get_round`, `get_round_status`, `get_member`, `get_members`, `list_circles`, `circles_of`, `circle_count` | anyone | Reads. |
 
 Events: `created`, `joined`, `left`, `started`, `paid`, `paidfor`, `missed`, `payout`, `swapask`, `swapped`, `completed`, `withdrew`.
@@ -94,10 +116,12 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 ## Status
 
 **Works, verified on testnet**
-- Contract with 20 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
+- Contract with 24 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
 - tUSDC test token with a public `faucet` (500 tUSDC, 5 minute cooldown per address).
 - Fee-sponsoring relay: full circle lifecycle run through it by `npm run seed`.
 - Swaps and pay-for-someone run on testnet by `npm run seed`.
+- Earn while you wait: 4 contract tests with a mock pool (supply, payout withdrawals, missed payment, leaving, equal interest split, approved pools only) plus a full 2-round circle against Blend's real testnet pool (`npm run yield:e2e`).
+- WhatsApp and SMS reminder buttons (prepared message; the member taps Send).
 - Passkey smart accounts, tested on a real phone by the builder through two full rounds and deposit withdrawal: account deploy and a passkey-signed `create_circle` through the relay, run by `scripts/passkey-e2e.mjs` with a software authenticator.
 - All pages: landing, create, join, circle (pot ring, countdown, the esusu card of every round, actions, swaps, pay-for, receipts), my circles with passport, public passport. Mobile-first with a bottom tab bar and a sticky action button, checked at 375px. Installable (web manifest).
 
@@ -108,13 +132,10 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 - One sponsor account sends every transaction. Under heavy parallel use, sequence-number clashes are retried up to 3 times; a channel-account pool would fix this properly.
 
 **Not built**
-- Yield on the waiting pot (Blend). Left out on purpose: the core had to work first, and an honest working core beats a broken extra.
 - Receipts older than the RPC's retention window (about 7 days on public testnet) are not shown. The contract state itself is permanent; only the event list ages out.
 
 **Next**
-- Blend yield behind a per-circle flag, split equally at the end.
-- WhatsApp or SMS reminders (calendar reminders already work).
-- Pidgin, Yoruba, Igbo and Hausa language options.
+- Fully automatic reminders (needs a paid SMS/WhatsApp API and members' phone numbers; today members tap Send on a prepared message).
 - Real testnet USDC from Circle as a token option.
 
 ## How to run
@@ -149,10 +170,12 @@ Environment variables (`.env.example`):
 Other commands:
 
 ```bash
-npm run test:contracts          # cargo test: all 22 contract tests
+npm run test:contracts          # cargo test: all 26 contract tests
 bash scripts/deploy.sh          # build + deploy both contracts to testnet, writes .env.local
 npm run seed                    # with the app running: demo circle through the relay
 node scripts/passkey-e2e.mjs    # with the app running: passkey account + signed call
+npm run yield:e2e               # with the app running: earning circle on Blend's real testnet pool
+node scripts/fund-usdc.mjs      # stock the sponsor with Blend testnet USDC
 ```
 
 `deploy.sh` also pre-pays the contracts' code and instance TTL. Without that, the first user call would have to pay rent on the whole 17 KB wasm (about 115 XLM), far above the relay's fee cap.

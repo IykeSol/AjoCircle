@@ -26,16 +26,17 @@ export const maxDuration = 60;
 
 const MAX_FEE_STROOPS = 50_000_000; // 5 XLM cap per transaction
 const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 12;
+const MAX_PER_IP = 30; // a whole group may share one Wi-Fi
+const MAX_PER_SIGNER = 12;
 const hits = new Map<string, number[]>();
 
-function limited(key: string): boolean {
+function limited(key: string, max: number): boolean {
   const now = Date.now();
   const arr = (hits.get(key) ?? []).filter((t) => now - t < WINDOW_MS);
   arr.push(now);
   hits.set(key, arr);
   if (hits.size > 5000) hits.clear();
-  return arr.length > MAX_PER_WINDOW;
+  return arr.length > max;
 }
 
 function fail(status: number, error: string, message: string) {
@@ -89,7 +90,7 @@ export async function POST(req: Request) {
   const sponsor = Keypair.fromSecret(secret);
 
   const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
-  if (limited(`ip:${ip}`)) return fail(429, "POOL_CAPACITY", "Too many requests. Wait a minute and try again.");
+  if (limited(`ip:${ip}`, MAX_PER_IP)) return fail(429, "POOL_CAPACITY", "Too many requests. Wait a minute and try again.");
 
   let body: { func?: string; auth?: string[]; xdr?: string };
   try {
@@ -119,7 +120,7 @@ export async function POST(req: Request) {
   // per-signer limit too
   for (const e of auth) {
     const who = inspectAuthEntry(e).address!;
-    if (limited(`addr:${who}`)) return fail(429, "POOL_CAPACITY", "Too many requests for this account. Wait a minute.");
+    if (limited(`addr:${who}`, MAX_PER_SIGNER)) return fail(429, "POOL_CAPACITY", "Too many requests for this account. Wait a minute.");
   }
 
   const server = new rpc.Server(RPC_URL);

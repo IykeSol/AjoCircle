@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { actions, createdCircleId } from "@/lib/ajo";
+import { useEffect, useMemo, useState } from "react";
+import { actions, ajo, createdCircleId } from "@/lib/ajo";
 import { money, naira, toUnits } from "@/lib/format";
 import { useSignIn } from "@/components/SignIn";
 import { useTx } from "@/components/useTx";
@@ -31,6 +31,12 @@ export default function CreatePage() {
   };
   const [deposit, setDeposit] = useState("20");
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [earn, setEarn] = useState(false);
+  const [apr, setApr] = useState<number | null>(null);
+  useEffect(() => {
+    ajo.blendReserve().then((r) => setApr(r.apr)).catch(() => setApr(null));
+  }, []);
+  const unit = earn ? "USDC" : "tUSDC";
 
   const parsed = useMemo(() => {
     try {
@@ -54,7 +60,7 @@ export default function CreatePage() {
       return;
     }
     const r = await tx.run("Creating your circle", (onStep) =>
-      actions.create(signer, { name: name.trim() || "Our Ajo", amount: parsed.a, periodSecs: period, maxMembers: people, deposit: parsed.d }, onStep),
+      actions.create(signer, { name: name.trim() || "Our Ajo", amount: parsed.a, periodSecs: period, maxMembers: people, deposit: parsed.d, earn }, onStep),
     );
     if (r) {
       window.dispatchEvent(new Event("ajo:refresh"));
@@ -79,7 +85,7 @@ export default function CreatePage() {
         <Field label="How much does each person pay each round?" htmlFor="amount" hint={parsed && parsed.a > 0n ? `${naira(parsed.a)} (estimate)` : "In tUSDC, a test dollar."}>
           <div className="relative">
             <input id="amount" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
-            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">tUSDC</span>
+            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">{unit}</span>
           </div>
         </Field>
 
@@ -122,9 +128,23 @@ export default function CreatePage() {
         <Field label="Security deposit per person" htmlFor="deposit" hint="Taken when someone joins. It covers a missed payment, and comes back at the end. One round's payment is a good amount. Use 0 for none.">
           <div className="relative">
             <input id="deposit" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/[^\d.]/g, ""))} />
-            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">tUSDC</span>
+            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">{unit}</span>
           </div>
         </Field>
+
+        <fieldset className="grid gap-2">
+          <legend className="mb-2 font-medium">Let the waiting money earn?</legend>
+          <label className={`flex cursor-pointer gap-3 rounded-card border-[1.5px] p-4 ${earn ? "border-leaf bg-leaf/5" : "border-line bg-card"}`}>
+            <input type="checkbox" className="mt-1 size-5 accent-[var(--color-leaf)]" checked={earn} onChange={(e) => setEarn(e.target.checked)} />
+            <span>
+              <span className="font-medium">Earn while you wait</span>
+              {apr !== null && <span className="ml-2 rounded-full bg-leaf/10 px-2 py-0.5 font-mono text-cap text-leaf">about {(apr * 100).toFixed(1)}% a year now</span>}
+              <span className="mt-1 block text-sm text-ink-soft">
+                Deposits and payments sit in Blend, a lending pool on Stellar, until they are paid out. The interest is split equally between everyone at the end. Uses Blend&apos;s test USDC: get some free on your dashboard.
+              </span>
+            </span>
+          </label>
+        </fieldset>
 
         {formErr && <Notice tone="error">{formErr}</Notice>}
         <div>
@@ -137,14 +157,27 @@ export default function CreatePage() {
         <Card className="p-5">
           <p className="font-mono text-cap uppercase tracking-[0.16em] text-ink-soft">What everyone signs up for</p>
           <dl className="mt-4 grid gap-3 text-sm">
-            <Row k="Pays each round" v={parsed ? money(parsed.a) : "…"} />
-            <Row k="Pot each round" v={parsed ? money(parsed.pot) : "…"} strong />
+            <Row k="Pays each round" v={parsed ? money(parsed.a, unit) : "…"} />
+            <Row k="Pot each round" v={parsed ? money(parsed.pot, unit) : "…"} strong />
             <Row k="Rounds" v={`${people}, one per person`} />
-            <Row k="Deposit" v={parsed ? money(parsed.d) : "…"} />
-            <Row k="You need now" v={parsed ? money(parsed.d) : "…"} />
+            <Row k="Deposit" v={parsed ? money(parsed.d, unit) : "…"} />
+            <Row k="You need now" v={parsed ? money(parsed.d, unit) : "…"} />
+            {earn && apr !== null && parsed && (
+              <Row
+                k="Rough interest, whole group"
+                v={money(
+                  BigInt(Math.floor(
+                    Number(parsed.d * BigInt(people) + (parsed.a * BigInt(people)) / 2n) * apr * ((people * period) / (365 * 86400)),
+                  )),
+                  unit,
+                )}
+              />
+            )}
           </dl>
           <p className="mt-4 border-t-[1.5px] border-dashed border-line pt-3 text-cap text-ink-soft">
-            tUSDC is play money on the Stellar test network. New accounts get 500 tUSDC free.
+            {earn
+              ? "Uses Blend's testnet USDC, play money with no value. Interest comes from real borrowers on Blend's test pool; the rate changes all the time."
+              : "tUSDC is play money on the Stellar test network. New accounts get 500 tUSDC free."}
           </p>
         </Card>
       </aside>

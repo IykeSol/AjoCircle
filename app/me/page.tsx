@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ajo, PayState, Status, type Circle, type Passport, type Round } from "@/lib/ajo";
+import { ajo, getUsdc, PayState, Status, unitOf, type Circle, type Passport, type Round } from "@/lib/ajo";
+import { BLEND_USDC } from "@/lib/config";
 import { PassportCard } from "@/components/Passport";
 import { countdown, money, short } from "@/lib/format";
 import { actions } from "@/lib/ajo";
@@ -91,7 +92,7 @@ export default function MePage() {
                   <p className="text-cap uppercase tracking-[0.14em] text-palm">To pay</p>
                   <p className="mt-1 font-medium">{c.name}</p>
                   <p className="text-sm text-ink-soft">
-                    {money(c.amount)} for round {c.round + 1} · {Number(r!.deadline) * 1000 - now > 0 ? `${countdown(Number(r!.deadline) * 1000 - now)} left` : "round over"}
+                    {money(c.amount, unitOf(c))} for round {c.round + 1} · {Number(r!.deadline) * 1000 - now > 0 ? `${countdown(Number(r!.deadline) * 1000 - now)} left` : "round over"}
                   </p>
                   <Link href={`/c/${c.id}`} className="mt-2 inline-block text-sm text-indigo underline underline-offset-4">Pay now</Link>
                 </Card>
@@ -100,7 +101,7 @@ export default function MePage() {
                 <Card key={`r${c.id}`} className="border-l-[3px] border-l-leaf p-4">
                   <p className="text-cap uppercase tracking-[0.14em] text-leaf">Your turn to collect</p>
                   <p className="mt-1 font-medium">{c.name}</p>
-                  <p className="text-sm text-ink-soft">Pot of {money(c.amount * BigInt(c.members.length))} this round</p>
+                  <p className="text-sm text-ink-soft">Pot of {money(c.amount * BigInt(c.members.length), unitOf(c))} this round</p>
                   <Link href={`/c/${c.id}`} className="mt-2 inline-block text-sm text-indigo underline underline-offset-4">Open circle</Link>
                 </Card>
               ))}
@@ -139,11 +140,15 @@ function ShareRecord({ addr }: { addr: string }) {
 
 function Balance({ addr }: { addr: string }) {
   const [bal, setBal] = useState<bigint | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [usdc, setUsdc] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () => ajo.balance(addr).then((b) => live && setBal(b)).catch(() => {});
+    const load = () => {
+      ajo.balance(addr).then((b) => live && setBal(b)).catch(() => {});
+      ajo.balanceOf(BLEND_USDC, addr).then((b) => live && setUsdc(b)).catch(() => live && setUsdc(0n));
+    };
     load();
     // a new account's free test money lands a few seconds after sign-up
     const t = setInterval(load, 6000);
@@ -154,31 +159,40 @@ function Balance({ addr }: { addr: string }) {
       window.removeEventListener("ajo:refresh", load);
     };
   }, [addr]);
+  async function get(kind: "tusdc" | "usdc") {
+    setBusy(kind);
+    setMsg(null);
+    try {
+      if (kind === "tusdc") await actions.faucet(null, addr);
+      else await getUsdc(addr);
+      window.dispatchEvent(new Event("ajo:refresh"));
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-card px-4 py-3">
-      <p className="text-sm">
-        <span className="text-ink-soft">Test balance </span>
-        <span className="font-mono text-ink">{bal === null ? "…" : money(bal)}</span>
-      </p>
-      <button
-        className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setMsg(null);
-          try {
-            await actions.faucet(null, addr);
-            window.dispatchEvent(new Event("ajo:refresh"));
-          } catch (e) {
-            setMsg((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "Adding…" : "Get 500 test tUSDC"}
-      </button>
-      {msg && <p className="w-full text-cap text-clay">{msg}</p>}
+    <div className="mt-4 grid gap-2 rounded-card border border-line bg-card px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p className="text-sm">
+          <span className="text-ink-soft">Test balance </span>
+          <span className="font-mono text-ink">{bal === null ? "…" : money(bal)}</span>
+        </p>
+        <button className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50" disabled={!!busy} onClick={() => get("tusdc")}>
+          {busy === "tusdc" ? "Adding…" : "Get 500 test tUSDC"}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t-[1.5px] border-dashed border-line pt-2">
+        <p className="text-sm">
+          <span className="text-ink-soft">For earning circles </span>
+          <span className="font-mono text-ink">{usdc === null ? "…" : money(usdc, "USDC")}</span>
+        </p>
+        <button className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50" disabled={!!busy} onClick={() => get("usdc")}>
+          {busy === "usdc" ? "Sending…" : "Get 100 test USDC"}
+        </button>
+      </div>
+      {msg && <p className="text-cap text-clay">{msg}</p>}
     </div>
   );
 }

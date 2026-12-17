@@ -12,7 +12,7 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 - Live demo: https://turnpot-app.vercel.app
 - GitHub: https://github.com/IykeSol/AjoCircle
 - Demo video: <paste your YouTube link>
-- Ajo contract (testnet): https://stellar.expert/explorer/testnet/contract/CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW
+- Ajo contract (testnet): https://stellar.expert/explorer/testnet/contract/CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW
 
 ## Description
 
@@ -26,11 +26,13 @@ Ajo savings circles that keep their own books: passkey sign-up, zero fees for me
 - **Savings Passport.** The contract keeps a permanent record per person across every circle: paid on time, missed, circles finished, pots collected, paid for others. Anyone can check a stranger's record before letting them in.
 - **Swap turns.** Members can trade payout seats, only if both agree and only for turns not yet started.
 - **Pay for someone.** Family abroad can pay a member's share straight into the pot.
+- **Earn while you wait.** Opt-in: the circle's money sits in Blend's lending pool between payments and the interest is split equally at the end. Tested against Blend's real testnet pool.
+- **Reminders on WhatsApp and SMS.** One tap writes a reminder naming who still owes and when the round closes.
 - **Receipts.** Every action links to the public Stellar explorer.
 
-**Built with.** Soroban (Rust, soroban-sdk 30, 22 passing tests), Stellar CLI, OpenZeppelin smart accounts + smart-account-kit, @stellar/stellar-sdk 17, Next.js 16 on Vercel (free tier), public Stellar testnet RPC. No database, no separate backend.
+**Built with.** Soroban (Rust, soroban-sdk 30, 26 passing tests), Stellar CLI, OpenZeppelin smart accounts + smart-account-kit, Blend v2 lending pool, @stellar/stellar-sdk 17, Next.js 16 on Vercel (free tier), public Stellar testnet RPC. No database, no separate backend.
 
-**Status.** Live on Stellar testnet with a test stablecoin (tUSDC, no value). Tested end to end on a real phone with passkeys. Not built yet: yield on the waiting pot (Blend), SMS/WhatsApp reminders, local languages. See "Status" in the README for what is and is not verified.
+**Status.** Live on Stellar testnet with a test stablecoin (tUSDC, no value). Tested end to end on a real phone with passkeys. Not built yet: fully automatic reminders (needs a paid SMS/WhatsApp service). See "Status" in the README for what is and is not verified.
 
 ## Tags / track
 Stellar, Soroban, Passkeys, Smart accounts, Fee sponsorship, Financial inclusion, Africa, Savings, ROSCA

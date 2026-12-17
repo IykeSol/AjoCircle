@@ -16,7 +16,7 @@ import {
   inspectAuthEntry,
   xdr,
 } from "@stellar/stellar-sdk";
-import { AJO_ID, NETWORK_PASSPHRASE, RPC_URL, SPONSOR_PUBLIC, TUSDC_ID } from "./config";
+import { AJO_ID, BLEND_POOL, BLEND_USDC, NETWORK_PASSPHRASE, RPC_URL, SPONSOR_PUBLIC, TUSDC_ID } from "./config";
 
 export const server = new rpc.Server(RPC_URL);
 
@@ -48,7 +48,14 @@ export type Circle = {
   created_at: bigint;
   total_paid_out: bigint;
   total_shortfall: bigint;
+  yield_pool: string | null;
+  yield_btokens: bigint;
+  yield_principal: bigint;
+  yield_earned: bigint;
 };
+
+/** The token's short name for amounts in this circle. */
+export const unitOf = (c: { token: string }) => (c.token === BLEND_USDC ? "USDC" : "tUSDC");
 
 export type Round = {
   index: number;
@@ -112,6 +119,7 @@ const ERRORS: Record<number, string> = {
   19: "Only turns that have not started yet can be swapped.",
   20: "That swap request is no longer open.",
   21: "You cannot swap with yourself.",
+  22: "That savings pool is not approved.",
 };
 const TOKEN_ERRORS: Record<number, string> = {
   1: "Amounts cannot be negative.",
@@ -169,7 +177,17 @@ export const a = {
 };
 
 function normCircle(c: Circle): Circle {
-  return { ...c, id: Number(c.id), round: Number(c.round), max_members: Number(c.max_members), status: Number(c.status) };
+  return {
+    ...c,
+    id: Number(c.id),
+    round: Number(c.round),
+    max_members: Number(c.max_members),
+    status: Number(c.status),
+    yield_pool: c.yield_pool ?? null,
+    yield_btokens: BigInt(c.yield_btokens ?? 0),
+    yield_principal: BigInt(c.yield_principal ?? 0),
+    yield_earned: BigInt(c.yield_earned ?? 0),
+  };
 }
 function normRound(r: Round): Round {
   return { ...r, index: Number(r.index), states: r.states.map(Number) };
@@ -207,8 +225,57 @@ export const ajo = {
     };
   },
   swaps: async (id: number) => read<SwapRequest[]>(AJO_ID, "get_swaps", [a.u32(id)]),
+  balanceOf: async (token: string, who: string) => BigInt(await read<bigint>(token, "balance", [a.addr(who)])),
+  /** Blend reserve for USDC: current bToken rate and an estimate of the supply APR. */
+  blendReserve: async () => {
+    const [r, cfg] = await Promise.all([
+      read<BlendReserve>(BLEND_POOL, "get_reserve", [a.addr(BLEND_USDC)]),
+      read<{ bstop_rate: number }>(BLEND_POOL, "get_config"),
+    ]);
+    return { bRate: BigInt(r.data.b_rate), apr: supplyApr(r, Number(cfg.bstop_rate)) };
+  },
   balance: async (who: string) => BigInt(await read<bigint>(TUSDC_ID, "balance", [a.addr(who)])),
 };
+
+type BlendReserve = {
+  config: { util: number; r_base: number; r_one: number; r_two: number; r_three: number };
+  data: { b_rate: bigint; d_rate: bigint; b_supply: bigint; d_supply: bigint; ir_mod: bigint };
+};
+
+/** Blend v2 interest curve: estimated yearly rate earned by suppliers (0.19 = 19%). */
+function supplyApr(r: BlendReserve, bstopRate: number): number {
+  const S7 = 1e7;
+  const supplied = Number(r.data.b_supply) * Number(r.data.b_rate);
+  const borrowed = Number(r.data.d_supply) * Number(r.data.d_rate);
+  if (supplied <= 0) return 0;
+  const u = borrowed / supplied;
+  const target = Number(r.config.util) / S7;
+  const base = Number(r.config.r_base) / S7;
+  const one = Number(r.config.r_one) / S7;
+  const two = Number(r.config.r_two) / S7;
+  const three = Number(r.config.r_three) / S7;
+  const mod = Number(r.data.ir_mod) / S7;
+  let borrow: number;
+  if (u <= target) borrow = mod * (base + (u / target) * one);
+  else if (u <= 0.95) borrow = mod * (base + one + ((u - target) / (0.95 - target)) * two);
+  else borrow = mod * (base + one + two) + ((u - 0.95) / 0.05) * three;
+  return borrow * u * (1 - bstopRate / S7);
+}
+
+/** Interest a yield circle has earned so far, at the pool's latest stored rate. */
+export function interestSoFar(c: Circle, bRate: bigint): bigint {
+  if (!c.yield_pool) return 0n;
+  const value = (BigInt(c.yield_btokens) * bRate) / 1_000_000_000_000n;
+  const v = value - BigInt(c.yield_principal);
+  return v > 0n ? v : 0n;
+}
+
+export async function getUsdc(to: string): Promise<TxResult> {
+  const res = await fetch("/api/usdc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ to }) });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.success) throw new FriendlyError(body?.message || "Could not send test USDC.");
+  return { hash: body.data.hash };
+}
 
 // ---------- writes ----------
 export type TxResult = { hash: string };
@@ -271,14 +338,23 @@ export const actions = {
     invoke(signer, TUSDC_ID, "faucet", [a.addr(to)], onStep),
   create: (
     s: Signer,
-    p: { name: string; amount: bigint; periodSecs: number; maxMembers: number; deposit: bigint },
+    p: { name: string; amount: bigint; periodSecs: number; maxMembers: number; deposit: bigint; earn?: boolean },
     onStep?: Parameters<typeof invoke>[4],
   ) =>
     invoke(
       s,
       AJO_ID,
       "create_circle",
-      [a.addr(s.address), a.str(p.name), a.addr(TUSDC_ID), a.i128(p.amount), a.u64(p.periodSecs), a.u32(p.maxMembers), a.i128(p.deposit)],
+      [
+        a.addr(s.address),
+        a.str(p.name),
+        a.addr(p.earn ? BLEND_USDC : TUSDC_ID),
+        a.i128(p.amount),
+        a.u64(p.periodSecs),
+        a.u32(p.maxMembers),
+        a.i128(p.deposit),
+        p.earn ? a.addr(BLEND_POOL) : xdr.ScVal.scvVoid(),
+      ],
       onStep,
     ),
   join: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>

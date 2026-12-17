@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "tsc --noEmit",
     "test:contracts": "cargo test",
-    "seed": "node scripts/seed.mjs"
+    "seed": "node scripts/seed.mjs",
+    "yield:e2e": "node scripts/yield-e2e.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

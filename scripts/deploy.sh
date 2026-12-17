@@ -32,7 +32,13 @@ TOKEN_ID=$($STELLAR contract deploy --network $NET --source ajo-admin \
 
 echo "Deploying Ajo circle contract"
 AJO_ID=$($STELLAR contract deploy --network $NET --source ajo-admin \
-  --wasm target/wasm32v1-none/release/ajo.wasm --alias ajo | tail -1)
+  --wasm target/wasm32v1-none/release/ajo.wasm --alias ajo -- --admin "$ADMIN" | tail -1)
+
+# Blend's public testnet lending pool (USDC reserve), for "earn while you wait" circles.
+# Addresses: github.com/blend-capital/blend-utils testnet.contracts.json
+BLEND_POOL="${BLEND_POOL:-CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF}"
+echo "Approving Blend pool $BLEND_POOL"
+$STELLAR contract invoke --network $NET --source ajo-admin --id "$AJO_ID" -- set_pool --pool "$BLEND_POOL" --allowed true >/dev/null
 
 # Pre-pay the code + instance TTL (about 115 days). Without this, the first user
 # call would pay rent for the whole 17 KB wasm and blow the sponsor's fee cap.
@@ -50,6 +56,8 @@ cat > contracts.testnet.json <<EOF
   "network": "testnet",
   "ajo": "$AJO_ID",
   "tusdc": "$TOKEN_ID",
+  "blend_pool": "$BLEND_POOL",
+  "blend_usdc": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
   "admin": "$ADMIN",
   "sponsor": "$SPONSOR"
 }

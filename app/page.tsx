@@ -44,9 +44,14 @@ const FEATURES = [
     body: "Family abroad can pay a member's share straight into the pot. The member keeps a clean record, and the helper's kindness is on record too.",
   },
   {
+    tag: "EARN",
+    title: "The waiting pot earns interest",
+    body: "Switch on Earn while you wait and the circle's money sits in Blend, a lending pool on Stellar, between payments. At the end the interest is split equally between everyone.",
+  },
+  {
     tag: "REMIND",
-    title: "Never miss the deadline",
-    body: "Add the round's closing time to your phone calendar in one tap, and install Turnpot on your home screen like an app.",
+    title: "Reminders on WhatsApp and SMS",
+    body: "One tap writes a reminder naming who still owes and when the round closes, ready to send to the group. Add the deadline to your calendar too, and install Turnpot on your home screen.",
   },
 ];
 

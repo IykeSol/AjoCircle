@@ -5,9 +5,9 @@ export const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://soroban-testnet.stellar.org";
 
 export const AJO_ID =
-  process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || "CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW";
+  process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || "CCWWNFSPTYT7VA6QEH6RDCYHAGXZCBCR66BF7TWWTMAITB5MXMM3ZAWW";
 export const TUSDC_ID =
-  process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || "CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV";
+  process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || "CAKH7K3LNKASYBAUMT2DFC2KV72QWUXPTF6V4KF23DWEZ6WMIJHMAHZT";
 
 /** The fee sponsor's public key. Used as the transaction source when simulating. */
 export const SPONSOR_PUBLIC =
@@ -28,3 +28,8 @@ export const UNIT = 10_000_000n;
 
 /** Rough naira estimate for 1 USD. Shown only as an estimate. */
 export const NGN_PER_USD = Number(process.env.NEXT_PUBLIC_NGN_PER_USD || 1550);
+
+// Blend (blend.capital) public TESTNET deployment, for "earn while you wait" circles.
+// From github.com/blend-capital/blend-utils testnet.contracts.json
+export const BLEND_POOL = process.env.NEXT_PUBLIC_BLEND_POOL || "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF";
+export const BLEND_USDC = process.env.NEXT_PUBLIC_BLEND_USDC || "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU";

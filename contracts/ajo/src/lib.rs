@@ -7,6 +7,8 @@
 //! is recorded on-chain instead of reverting, so one missing member can never
 //! freeze everybody else's money.
 
+mod vault;
+
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
     Address, Env, String, Vec,
@@ -64,6 +66,14 @@ pub struct Circle {
     pub created_at: u64,
     pub total_paid_out: i128,
     pub total_shortfall: i128,
+    /// Blend pool the waiting money is supplied to, if the circle opted in.
+    pub yield_pool: Option<Address>,
+    /// This circle's share of the contract's bTokens in that pool.
+    pub yield_btokens: i128,
+    /// Money currently supplied for this circle (in minus out).
+    pub yield_principal: i128,
+    /// Interest earned, set when the circle completes and split equally.
+    pub yield_earned: i128,
 }
 
 #[contracttype]
@@ -116,6 +126,8 @@ pub struct SwapRequest {
 #[contracttype]
 #[derive(Clone)]
 enum Key {
+    Admin,
+    Pool(Address),
     NextId,
     Circle(u32),
     Round(u32, u32),
@@ -150,6 +162,8 @@ pub enum Error {
     SwapNotAllowed = 19,
     NoSuchSwap = 20,
     SwapWithSelf = 21,
+    PoolNotAllowed = 22,
+    NotAdmin = 23,
 }
 
 // ---------- events ----------
@@ -250,6 +264,14 @@ pub struct Swapped {
     pub b: Address,
     pub seat_a: u32,
     pub seat_b: u32,
+}
+
+#[contractevent(topics = ["yield"])]
+pub struct YieldShared {
+    #[topic]
+    pub circle_id: u32,
+    pub total: i128,
+    pub per_member: i128,
 }
 
 #[contractevent(topics = ["completed"])]
@@ -418,6 +440,46 @@ fn swappable(env: &Env, c: &Circle, i: u32, j: u32) {
     }
 }
 
+/// Put money the contract just received into the circle's Blend pool (if any).
+fn vault_in(env: &Env, c: &mut Circle, amount: i128) {
+    if let Some(p) = c.yield_pool.clone() {
+        let b = vault::supply(env, &p, &c.token, amount);
+        c.yield_btokens = add(env, c.yield_btokens, b);
+        c.yield_principal = add(env, c.yield_principal, amount);
+    }
+}
+
+/// Bring `amount` back from the pool so the contract can pay it out.
+fn vault_out(env: &Env, c: &mut Circle, amount: i128) {
+    if let Some(p) = c.yield_pool.clone() {
+        let b = vault::withdraw(env, &p, &c.token, amount);
+        c.yield_btokens = if c.yield_btokens > b { c.yield_btokens - b } else { 0 };
+        c.yield_principal = if c.yield_principal > amount { c.yield_principal - amount } else { 0 };
+    }
+}
+
+/// Withdraw everything this circle still has in the pool. Returns the amount received.
+fn vault_close(env: &Env, c: &mut Circle) -> i128 {
+    let p = match c.yield_pool.clone() {
+        Some(p) => p,
+        None => return 0,
+    };
+    let t = token::Client::new(env, &c.token);
+    let me = env.current_contract_address();
+    let before = t.balance(&me);
+    // first pass uses the stored rate; the submit accrues interest, so a second
+    // pass picks up what the fresh rate shows
+    for _ in 0..2 {
+        let v = vault::value_of(env, &p, &c.token, c.yield_btokens);
+        if v > 0 {
+            vault_out(env, c, v);
+        }
+    }
+    c.yield_btokens = 0;
+    c.yield_principal = 0;
+    t.balance(&me) - before
+}
+
 fn add(env: &Env, a: i128, b: i128) -> i128 {
     a.checked_add(b).unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
 }
@@ -468,6 +530,8 @@ fn do_join(env: &Env, mut c: Circle, member: Address) {
             &env.current_contract_address(),
             &c.deposit,
         );
+        let d = c.deposit;
+        vault_in(env, &mut c, d);
     }
     let position = c.members.len();
     c.members.push_back(member.clone());
@@ -496,6 +560,27 @@ pub struct AjoContract;
 
 #[contractimpl]
 impl AjoContract {
+    pub fn __constructor(env: Env, admin: Address) {
+        env.storage().instance().set(&Key::Admin, &admin);
+        bump_instance(&env);
+    }
+
+    /// Admin: approve (or remove) a Blend pool for "earn while you wait" circles.
+    pub fn set_pool(env: Env, pool: Address, allowed: bool) {
+        let admin: Address = env.storage().instance().get(&Key::Admin).unwrap_or_else(|| panic_with_error!(&env, Error::NotAdmin));
+        admin.require_auth();
+        bump_instance(&env);
+        if allowed {
+            env.storage().instance().set(&Key::Pool(pool), &true);
+        } else {
+            env.storage().instance().remove(&Key::Pool(pool));
+        }
+    }
+
+    pub fn pool_allowed(env: Env, pool: Address) -> bool {
+        env.storage().instance().has(&Key::Pool(pool))
+    }
+
     /// Create a circle. The creator joins it in the same call (their deposit is
     /// taken now) and is first in the payout order.
     pub fn create_circle(
@@ -507,6 +592,7 @@ impl AjoContract {
         period_secs: u64,
         max_members: u32,
         deposit: i128,
+        yield_pool: Option<Address>,
     ) -> u32 {
         creator.require_auth();
         bump_instance(&env);
@@ -527,6 +613,12 @@ impl AjoContract {
             .checked_mul(max_members as i128)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
 
+        if let Some(p) = &yield_pool {
+            if !env.storage().instance().has(&Key::Pool(p.clone())) {
+                panic_with_error!(&env, Error::PoolNotAllowed);
+            }
+            vault::check_reserve(&env, p, &token);
+        }
         let id: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(1);
         env.storage().instance().set(&Key::NextId, &(id + 1));
 
@@ -546,6 +638,10 @@ impl AjoContract {
             created_at: env.ledger().timestamp(),
             total_paid_out: 0,
             total_shortfall: 0,
+            yield_pool: yield_pool.clone(),
+            yield_btokens: 0,
+            yield_principal: 0,
+            yield_earned: 0,
         };
         save_circle(&env, &c);
         CircleCreated { circle_id: id, creator: creator.clone(), amount, max_members }.publish(&env);
@@ -591,6 +687,8 @@ impl AjoContract {
         pp.circles_joined = pp.circles_joined.saturating_sub(1);
         save_passport(&env, &pp);
         if m.deposit_left > 0 {
+            vault_out(&env, &mut c, m.deposit_left);
+            save_circle(&env, &c);
             token::Client::new(&env, &c.token).transfer(
                 &env.current_contract_address(),
                 &member,
@@ -680,6 +778,7 @@ impl AjoContract {
 
         let recipient = r.recipient.clone();
         if r.pot > 0 {
+            vault_out(&env, &mut c, r.pot);
             token::Client::new(&env, &c.token).transfer(
                 &env.current_contract_address(),
                 &recipient,
@@ -711,6 +810,34 @@ impl AjoContract {
         if next >= c.members.len() {
             c.status = Status::Completed;
             c.round = next;
+            if c.yield_pool.is_some() {
+                // bring everything home and split the interest equally
+                let got = vault_close(&env, &mut c);
+                let n = c.members.len() as i128;
+                let mut owed: i128 = 0;
+                for a in c.members.iter() {
+                    owed = add(&env, owed, load_member(&env, circle_id, &a).deposit_left);
+                }
+                let surplus = got - owed;
+                c.yield_earned = if surplus > 0 { surplus } else { 0 };
+                if surplus != 0 && n > 0 {
+                    let share = surplus / n;
+                    let mut rest = surplus - share * n;
+                    for a in c.members.iter() {
+                        let mut m = load_member(&env, circle_id, &a);
+                        let mut v = m.deposit_left + share + rest;
+                        rest = 0;
+                        if v < 0 {
+                            v = 0;
+                        }
+                        m.deposit_left = v;
+                        save_member(&env, circle_id, &m);
+                    }
+                    if surplus > 0 {
+                        YieldShared { circle_id, total: surplus, per_member: share }.publish(&env);
+                    }
+                }
+            }
             save_circle(&env, &c);
             for a in c.members.iter() {
                 let mut pp = load_passport(&env, &a);
@@ -911,7 +1038,7 @@ impl AjoContract {
 impl AjoContract {
     fn pay(env: &Env, circle_id: u32, payer: Address, member: Address) {
         bump_instance(env);
-        let c = load_circle(env, circle_id);
+        let mut c = load_circle(env, circle_id);
         if c.status != Status::Active {
             panic_with_error!(env, Error::NotActive);
         }
@@ -921,6 +1048,11 @@ impl AjoContract {
             panic_with_error!(env, Error::AlreadyPaid);
         }
         token::Client::new(env, &c.token).transfer(&payer, &env.current_contract_address(), &c.amount);
+        if c.yield_pool.is_some() {
+            let a = c.amount;
+            vault_in(env, &mut c, a);
+            save_circle(env, &c);
+        }
         r.states.set(idx, PayState::Paid);
         r.pot = add(env, r.pot, c.amount);
         save_round(env, circle_id, &r);

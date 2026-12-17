@@ -36,8 +36,8 @@ fn setup() -> Setup {
     env.mock_all_auths();
     env.ledger().set_timestamp(1_000_000);
     let admin = Address::generate(&env);
-    let token_id = env.register_stellar_asset_contract_v2(admin).address();
-    let contract = env.register(AjoContract, ());
+    let token_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let contract = env.register(AjoContract, (admin.clone(),));
     let ajo = AjoContractClient::new(&env, &contract);
     let token = TokenClient::new(&env, &token_id);
     let minter = StellarAssetClient::new(&env, &token_id);
@@ -61,6 +61,7 @@ fn circle_with(s: &Setup, n: u32, max: u32, deposit: i128) -> (u32, std::vec::Ve
         &WEEK,
         &max,
         &deposit,
+        &None,
     );
     let mut members = std::vec![creator];
     for _ in 1..n {
@@ -289,9 +290,9 @@ fn invalid_params_rejected() {
     let s = setup();
     let c = funded(&s);
     let n = String::from_str(&s.env, "x");
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &0, &WEEK, &3, &0), Error::InvalidAmount);
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &10, &3, &0), Error::InvalidPeriod);
-    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &WEEK, &13, &0), Error::InvalidMemberCount);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &0, &WEEK, &3, &0, &None), Error::InvalidAmount);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &10, &3, &0, &None), Error::InvalidPeriod);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &WEEK, &13, &0, &None), Error::InvalidMemberCount);
 }
 
 #[test]
@@ -413,4 +414,181 @@ fn cancel_swap_and_swap_while_open() {
     s.ajo.request_swap(&id, &m[2], &m[0]);
     s.ajo.accept_swap(&id, &m[0], &m[2]);
     assert_eq!(s.ajo.get_circle(&id).members.get(0).unwrap(), m[2]);
+}
+
+
+// ---------- "earn while you wait" with a mock Blend pool ----------
+
+mod mockpool {
+    use crate::vault::{Positions, Request, Reserve, ReserveConfig, ReserveData};
+    use soroban_sdk::{contract, contractimpl, contracttype, token, Address, Env, Map, Vec};
+
+    const S: i128 = 1_000_000_000_000;
+
+    #[contracttype]
+    enum K {
+        Asset,
+        Rate,
+        B(Address),
+    }
+
+    #[contract]
+    pub struct MockPool;
+
+    #[contractimpl]
+    impl MockPool {
+        pub fn __constructor(env: Env, asset: Address) {
+            env.storage().instance().set(&K::Asset, &asset);
+            env.storage().instance().set(&K::Rate, &S);
+        }
+        /// Simulate borrowers paying interest: raise the bToken rate.
+        pub fn set_rate(env: Env, rate: i128) {
+            env.storage().instance().set(&K::Rate, &rate);
+        }
+        pub fn submit(env: Env, from: Address, spender: Address, to: Address, requests: Vec<Request>) -> Positions {
+            from.require_auth();
+            spender.require_auth();
+            let asset: Address = env.storage().instance().get(&K::Asset).unwrap();
+            let rate: i128 = env.storage().instance().get(&K::Rate).unwrap();
+            let t = token::Client::new(&env, &asset);
+            let me = env.current_contract_address();
+            let mut b: i128 = env.storage().instance().get(&K::B(from.clone())).unwrap_or(0);
+            for r in requests.iter() {
+                if r.request_type == 0 {
+                    t.transfer(&spender, &me, &r.amount);
+                    b += r.amount * S / rate;
+                } else {
+                    let mut burn = (r.amount * S + rate - 1) / rate;
+                    let mut out = r.amount;
+                    if burn > b {
+                        burn = b;
+                        out = b * rate / S;
+                    }
+                    t.transfer(&me, &to, &out);
+                    b -= burn;
+                }
+            }
+            env.storage().instance().set(&K::B(from.clone()), &b);
+            Self::get_positions(env, from)
+        }
+        pub fn get_positions(env: Env, address: Address) -> Positions {
+            let b: i128 = env.storage().instance().get(&K::B(address)).unwrap_or(0);
+            let mut supply = Map::new(&env);
+            supply.set(0u32, b);
+            Positions { liabilities: Map::new(&env), collateral: Map::new(&env), supply }
+        }
+        pub fn get_reserve(env: Env, asset: Address) -> Reserve {
+            let rate: i128 = env.storage().instance().get(&K::Rate).unwrap();
+            Reserve {
+                asset,
+                config: ReserveConfig {
+                    index: 0, decimals: 7, c_factor: 0, l_factor: 0, util: 0, max_util: 0,
+                    r_base: 0, r_one: 0, r_two: 0, r_three: 0, reactivity: 0, supply_cap: i128::MAX, enabled: true,
+                },
+                data: ReserveData { d_rate: S, b_rate: rate, ir_mod: 0, b_supply: 0, d_supply: 0, backstop_credit: 0, last_time: 0 },
+                scalar: 10_000_000,
+            }
+        }
+    }
+}
+
+fn yield_setup(s: &Setup) -> Address {
+    let pool = s.env.register(mockpool::MockPool, (s.token_id.clone(),));
+    s.ajo.set_pool(&pool, &true);
+    pool
+}
+
+fn yield_circle(s: &Setup, pool: &Address, n: u32, deposit: i128) -> (u32, std::vec::Vec<Address>) {
+    let creator = funded(s);
+    let id = s.ajo.create_circle(
+        &creator,
+        &String::from_str(&s.env, "Earning circle"),
+        &s.token_id,
+        &AMOUNT,
+        &WEEK,
+        &n,
+        &deposit,
+        &Some(pool.clone()),
+    );
+    let mut m = std::vec![creator];
+    for _ in 1..n {
+        let x = funded(s);
+        s.ajo.join(&id, &x);
+        m.push(x);
+    }
+    (id, m)
+}
+
+#[test]
+fn yield_circle_supplies_earns_and_splits() {
+    let s = setup();
+    let pool = yield_setup(&s);
+    let (id, m) = yield_circle(&s, &pool, 3, DEPOSIT);
+    // deposits went to the pool, not the contract
+    assert_eq!(s.token.balance(&s.contract), 0);
+    assert_eq!(s.token.balance(&pool), DEPOSIT * 3);
+    s.ajo.start(&id);
+    for round in 0..3u32 {
+        for x in &m {
+            s.ajo.contribute(&id, x);
+        }
+        assert_eq!(s.token.balance(&pool), DEPOSIT * 3 + AMOUNT * 3);
+        if round == 2 {
+            // borrowers paid 10% interest on what is in the pool
+            mockpool::MockPoolClient::new(&s.env, &pool).set_rate(&1_100_000_000_000);
+            s.minter.mint(&pool, &((DEPOSIT * 3 + AMOUNT * 3) / 10));
+        }
+        let pot = s.ajo.payout(&id);
+        assert_eq!(pot, AMOUNT * 3);
+    }
+    let c = s.ajo.get_circle(&id);
+    assert_eq!(c.status, Status::Completed);
+    // 10% interest on the 120 in the pool during the last round: 12 (minus rounding dust)
+    let earned = c.yield_earned;
+    assert!(earned > 11 * UNIT && earned <= 12 * UNIT, "earned {}", earned);
+    let share = earned / 3;
+    let mut total_back = 0;
+    for x in &m {
+        let mm = s.ajo.get_member(&id, x);
+        assert!(mm.deposit_left >= DEPOSIT + share);
+        total_back += s.ajo.withdraw_deposit(&id, x);
+    }
+    assert_eq!(total_back, DEPOSIT * 3 + earned);
+    assert_eq!(s.token.balance(&s.contract), 0);
+}
+
+#[test]
+fn yield_circle_missed_payment_still_covered() {
+    let s = setup();
+    let pool = yield_setup(&s);
+    let (id, m) = yield_circle(&s, &pool, 2, DEPOSIT);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &m[0]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    assert_eq!(s.ajo.payout(&id), AMOUNT * 2);
+    assert_eq!(s.ajo.get_round(&id, &0).states.get(1).unwrap(), PayState::Covered);
+    assert_eq!(s.token.balance(&m[0]), 1_000 * UNIT - DEPOSIT - AMOUNT + AMOUNT * 2);
+}
+
+#[test]
+fn yield_pool_must_be_approved() {
+    let s = setup();
+    let pool = s.env.register(mockpool::MockPool, (s.token_id.clone(),));
+    let c = funded(&s);
+    assert_err!(
+        s.ajo.try_create_circle(&c, &String::from_str(&s.env, "x"), &s.token_id, &AMOUNT, &WEEK, &2, &0, &Some(pool.clone())),
+        Error::PoolNotAllowed
+    );
+    s.ajo.set_pool(&pool, &true);
+    assert!(s.ajo.pool_allowed(&pool));
+}
+
+#[test]
+fn leave_yield_circle_refunds_from_pool() {
+    let s = setup();
+    let pool = yield_setup(&s);
+    let (id, m) = yield_circle(&s, &pool, 3, DEPOSIT);
+    s.ajo.leave(&id, &m[2]);
+    assert_eq!(s.token.balance(&m[2]), 1_000 * UNIT);
+    assert_eq!(s.token.balance(&pool), DEPOSIT * 2);
 }

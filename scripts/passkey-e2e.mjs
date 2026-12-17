@@ -151,6 +151,7 @@ const h = await call(AJO, "create_circle", [
   nativeToScVal(300n, { type: "u64" }),
   nativeToScVal(3, { type: "u32" }),
   nativeToScVal(10n * 10_000_000n, { type: "i128" }),
+  xdr.ScVal.scvVoid(),
 ]);
 const t = await server.getTransaction(h);
 console.log("3. create_circle signed by passkey", h, "-> circle", t.returnValue ? scValToNative(t.returnValue) : "?");
