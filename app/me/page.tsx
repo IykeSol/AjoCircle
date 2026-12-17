@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ajo, PayState, Status, type Circle, type Passport, type Round } from "@/lib/ajo";
 import { PassportCard } from "@/components/Passport";
 import { countdown, money, short } from "@/lib/format";
+import { actions } from "@/lib/ajo";
 import { useWallet } from "@/lib/wallet";
 import { useSignIn } from "@/components/SignIn";
 import { CircleRow } from "@/components/RecentCircles";
@@ -62,6 +63,7 @@ export default function MePage() {
     <Wrap>
       <p className="font-mono text-cap text-ink-soft">{short(w.address, 6)}</p>
       <h1 className="mt-1 font-display text-h2 md:text-h1">Your circles</h1>
+      <Balance addr={w.address} />
       {pp && (
         <div className="mt-6">
           <PassportCard p={pp} name="Your passport" />
@@ -132,5 +134,51 @@ function ShareRecord({ addr }: { addr: string }) {
     >
       {done ? "Link copied" : "Copy a link to my savings record"}
     </button>
+  );
+}
+
+function Balance({ addr }: { addr: string }) {
+  const [bal, setBal] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => ajo.balance(addr).then((b) => live && setBal(b)).catch(() => {});
+    load();
+    // a new account's free test money lands a few seconds after sign-up
+    const t = setInterval(load, 6000);
+    window.addEventListener("ajo:refresh", load);
+    return () => {
+      live = false;
+      clearInterval(t);
+      window.removeEventListener("ajo:refresh", load);
+    };
+  }, [addr]);
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-card px-4 py-3">
+      <p className="text-sm">
+        <span className="text-ink-soft">Test balance </span>
+        <span className="font-mono text-ink">{bal === null ? "…" : money(bal)}</span>
+      </p>
+      <button
+        className="text-sm text-indigo underline underline-offset-4 disabled:opacity-50"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMsg(null);
+          try {
+            await actions.faucet(null, addr);
+            window.dispatchEvent(new Event("ajo:refresh"));
+          } catch (e) {
+            setMsg((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Adding…" : "Get 500 test tUSDC"}
+      </button>
+      {msg && <p className="w-full text-cap text-clay">{msg}</p>}
+    </div>
   );
 }

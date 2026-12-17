@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useWallet } from "@/lib/wallet";
 import { actions, type Signer } from "@/lib/ajo";
 import { Button, Notice, inputCls } from "./ui";
@@ -11,14 +12,22 @@ export function SignInProvider({ children }: { children: ReactNode }) {
   const w = useWallet();
   const [open, setOpen] = useState(false);
   const waiters = useRef<((s: Signer | null) => void)[]>([]);
+  const router = useRouter();
+  const path = usePathname();
 
+  // The moment an account exists, get out of the way.
+  // Opened by an action (Join, Pay…): close and let that action carry on here.
+  // Opened from the Sign in button: go straight to the dashboard.
   useEffect(() => {
-    if (w.signer && waiters.current.length) {
+    if (!w.signer || !open) return;
+    setOpen(false);
+    if (waiters.current.length) {
       waiters.current.forEach((f) => f(w.signer));
       waiters.current = [];
-      setOpen(false);
+    } else if (!path.startsWith("/c/") && path !== "/me") {
+      router.push("/me");
     }
-  }, [w.signer]);
+  }, [w.signer, open, path, router]);
 
   const ensureSigner = useCallback(() => {
     if (w.signer) return Promise.resolve(w.signer);
@@ -53,7 +62,6 @@ function Sheet({ onClose }: { onClose: () => void }) {
   const w = useWallet();
   const [name, setName] = useState("");
   const [mode, setMode] = useState<"new" | "back">("new");
-  const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -64,12 +72,11 @@ function Sheet({ onClose }: { onClose: () => void }) {
   async function create() {
     try {
       const addr = await w.createPasskey(name.trim());
-      setNote("Account ready. Adding 500 test tUSDC so you can try a circle…");
-      try {
-        await actions.faucet(null, addr);
-      } catch {
-        /* faucet is a bonus; the user can tap it later */
-      }
+      // free test money arrives in the background; the header balance refreshes itself
+      actions
+        .faucet(null, addr)
+        .then(() => window.dispatchEvent(new Event("ajo:refresh")))
+        .catch(() => {});
     } catch {
       /* error shown from wallet state */
     }
@@ -110,7 +117,6 @@ function Sheet({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {note && <div className="mt-4"><Notice tone="ok">{note}</Notice></div>}
         {w.error && <div className="mt-4"><Notice tone="error">{w.error}</Notice></div>}
 
         <div className="mt-6 border-t-[1.5px] border-dashed border-line pt-4 text-sm text-ink-soft">
