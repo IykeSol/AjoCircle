@@ -1,10 +1,10 @@
-# AjoCircle
+# Turnpot
 
-**Ajo that keeps its own books.** A rotating savings circle (Ajo, Esusu, Adashi, Susu) on Stellar, built for Stellar Hacks: Full Orbit.
+**Your turn at the pot, kept honest.** A rotating savings circle (Ajo, Esusu, Adashi, Susu) on Stellar, built for Stellar Hacks: Full Orbit.
 
-Millions of people in Nigeria and across West Africa save through Ajo: every member pays a fixed amount each week, and each week one member takes the whole pot. It works on trust in the collector, and sometimes the collector disappears. AjoCircle moves the rules into a Soroban smart contract. The pot sits in the contract, the payout order is fixed and public, and a missed payment is covered from that member's deposit and written down for everyone to see.
+Millions of people in Nigeria and across West Africa save through Ajo: every member pays a fixed amount each week, and each week one member takes the whole pot. It works on trust in the collector, and sometimes the collector disappears. Turnpot moves the rules into a Soroban smart contract. The pot sits in the contract, the payout order is fixed and public, and a missed payment is covered from that member's deposit and written down for everyone to see.
 
-Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: AjoCircle pays every network fee.
+Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: Turnpot pays every network fee.
 
 **Live demo: https://ajocircle-liard.vercel.app** (demo circle: [/c/1](https://ajocircle-liard.vercel.app/c/1))
 
@@ -14,23 +14,37 @@ Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase,
 
 | What | ID |
 |---|---|
-| Ajo circle contract | [`CDN4Q3KKABSWRAIDNNRMOJK6S4W2ZOANT5QDONXSLX6VQREOBNSG55T3`](https://stellar.expert/explorer/testnet/contract/CDN4Q3KKABSWRAIDNNRMOJK6S4W2ZOANT5QDONXSLX6VQREOBNSG55T3) |
-| tUSDC test token (with faucet) | [`CCUSUVGMGLCFHV77ENBDXKF2L3QEFWID5KV4ELKDLKRIIV2IELRFPLWP`](https://stellar.expert/explorer/testnet/contract/CCUSUVGMGLCFHV77ENBDXKF2L3QEFWID5KV4ELKDLKRIIV2IELRFPLWP) |
+| Ajo circle contract | [`CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW`](https://stellar.expert/explorer/testnet/contract/CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW) |
+| tUSDC test token (with faucet) | [`CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV`](https://stellar.expert/explorer/testnet/contract/CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV) |
 | Fee sponsor account | [`GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ`](https://stellar.expert/explorer/testnet/account/GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ) |
 
-Real testnet transactions, all fee-sponsored through `/api/relay`:
+Real testnet transactions on the current contract, all fee-sponsored through `/api/relay`:
 
 | Step | Transaction |
 |---|---|
-| Circle #1 created | [`a3974db1…`](https://stellar.expert/explorer/testnet/tx/a3974db13f4d01a9a9314faada126dc05cf05c466db900708e0fb77e247c65e7) |
-| Member joins | [`dce2df7b…`](https://stellar.expert/explorer/testnet/tx/dce2df7b32d731d5e2a85d7b310b44b70e78207c374629afb31e093446ab0276) |
-| Circle started | [`d66a22c6…`](https://stellar.expert/explorer/testnet/tx/d66a22c62f487820ae53daac28fcd976cc6cf55fb7f9eef8812285ff34653582) |
-| Contribution | [`a3d03194…`](https://stellar.expert/explorer/testnet/tx/a3d03194f42d51e610e07cfdfbbe8776c868973e0c82fdee90929f9b72ab0b86) |
-| Round 1 payout | [`d5b87b79…`](https://stellar.expert/explorer/testnet/tx/d5b87b79f3b9557ea398c582735dc049430528b588b838dd296061f57976ed97) |
-| Passkey smart account deployed | [`ab4979f2…`](https://stellar.expert/explorer/testnet/tx/ab4979f2419163f84cef98baa28581b6a8885e99c3244197f377855f2ec07e75) |
-| Circle #2 created, signed by that passkey | [`30d712bb…`](https://stellar.expert/explorer/testnet/tx/30d712bb96f7a4c087b51c36701c7d8e3a07304af6a824e2765e68667d2e3b3f) |
-| Passkey account deployed via the **live Vercel relay** | [`4578646c…`](https://stellar.expert/explorer/testnet/tx/4578646c8bde364e30b58b6525bf8c95b6bdb2db6428b759a03c4e906dfbb3ab) |
-| Circle #3 created via the live relay, passkey-signed | [`62ab8354…`](https://stellar.expert/explorer/testnet/tx/62ab8354feb444b0ce51dec28d2420668c172a43e7b54ba4b3821120487751a0) |
+| Circle #1 created | [`a95ec503…`](https://stellar.expert/explorer/testnet/tx/a95ec503815ce2d00f07c8b641035370243f2fbf9a541d914c8bc741408e1478) |
+| Member joins | [`8810703e…`](https://stellar.expert/explorer/testnet/tx/8810703ef34ae8d97e2b6a597a9f1d828d5c1907aa713ecf53e1e48eceec0824) |
+| Circle started | [`8dd2d64e…`](https://stellar.expert/explorer/testnet/tx/8dd2d64e3ed96c82c349d05e95362134d8ab6e0aeba1de149145930a307a54e1) |
+| Contribution | [`11bbf989…`](https://stellar.expert/explorer/testnet/tx/11bbf989a1129f32d7afca5a84df07f0789a9c7f6c8e9ffd4e3e7035c26fa50c) |
+| Round 1 payout | [`36497c3e…`](https://stellar.expert/explorer/testnet/tx/36497c3ebb5a72db7b4f15dd80281e0d5adca6a8a79e63447fc09439f4b5da7d) |
+| Kofi asks Ama to swap turns | [`3e75096b…`](https://stellar.expert/explorer/testnet/tx/3e75096b3f0759995f77e4f20462e4a539c506d3f3e8e584bebb9d7db95d30a5) |
+| Ama accepts, seats swap | [`25ab25a7…`](https://stellar.expert/explorer/testnet/tx/25ab25a7990b065cdf3505c2933fed17c53b9f7810b7598f2e74cf3da83b1a83) |
+| Ngozi pays Ibrahim's share | [`20266e68…`](https://stellar.expert/explorer/testnet/tx/20266e686135cfb42c51b41e30052d4dc4ee5ae881eaf062f9e1000319d02779) |
+
+Passkey path (first contract version, same relay): smart account deployed through the live Vercel relay [`4578646c…`](https://stellar.expert/explorer/testnet/tx/4578646c8bde364e30b58b6525bf8c95b6bdb2db6428b759a03c4e906dfbb3ab), then a passkey-signed `create_circle` [`62ab8354…`](https://stellar.expert/explorer/testnet/tx/62ab8354feb444b0ce51dec28d2420668c172a43e7b54ba4b3821120487751a0).
+
+## What makes Turnpot different
+
+Saving circles on a blockchain are not a new idea. Turnpot focuses on the parts that make real Ajo hard:
+
+| | What it does | Why it matters |
+|---|---|---|
+| **Passkeys, no fees** | Sign up with a fingerprint. Turnpot pays every network fee. | Ajo members will not write down 24 words or buy XLM first. |
+| **Savings Passport** | The contract keeps a record per person across every circle: paid on time, missed, circles finished, pots collected, paid for others. Public page at `/p/<address>`. | Ajo runs on trust. Now you can check a stranger's record before letting them in. |
+| **Swap turns** | A member asks another to trade seats. Happens only if they accept, only for turns not yet started. Past pay stamps move with the person. | School fees, rent and weddings do not wait for your seat number. |
+| **Pay for someone** | `contribute_for`: anyone can pay a member's share. The member keeps a clean record; the helper's passport records the help. | Remittances from family abroad go straight into the pot. |
+| **Deposit covers misses** | A missed share comes from the member's deposit. If that runs out, the pot is paid short and the shortfall is recorded. | One missing person never freezes everyone else's money. |
+| **Reminders + install** | Add the round deadline to your phone calendar; install Turnpot on your home screen. | Fewer misses, feels like an app. |
 
 ## How it works
 
@@ -66,9 +80,12 @@ flowchart LR
 | `contribute(id, member)` | member | Pays this round. Rejects double payment. |
 | `payout(id)` | anyone | Allowed once everyone paid, or the round deadline passed. Unpaid members are charged from their deposit. Pays the pot, advances the round, completes after the last. Can never pay a round twice. |
 | `withdraw_deposit(id, member)` | member | After completion, returns what is left of the deposit. |
+| `contribute_for(id, payer, member)` | payer | Pays a member's share for this round. Member gets the on-time credit. |
+| `request_swap(id, from, to)` / `accept_swap(id, member, requester)` / `cancel_swap(id, member)` | members | Trade payout seats, only for seats whose turn has not started. |
+| `get_passport(address)`, `get_swaps(id)` | anyone | Savings record and open swap requests. |
 | `get_circle`, `get_round`, `get_round_status`, `get_member`, `get_members`, `list_circles`, `circles_of`, `circle_count` | anyone | Reads. |
 
-Events: `created`, `joined`, `left`, `started`, `paid`, `missed`, `payout`, `completed`, `withdrew`.
+Events: `created`, `joined`, `left`, `started`, `paid`, `paidfor`, `missed`, `payout`, `swapask`, `swapped`, `completed`, `withdrew`.
 
 **When a deposit is too small.** If a member misses a round and their remaining deposit is less than the contribution, the contract takes what is left, pays the pot short, marks that member `Short` for the round, and adds the gap to `total_shortfall`. It does not revert. Reverting would freeze the whole circle because of one person, and the people who did pay would never get their turn. The shortfall is visible to every member on the circle page.
 
@@ -77,14 +94,14 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 ## Status
 
 **Works, verified on testnet**
-- Contract with 16 tests (all pass) plus 2 token tests: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
+- Contract with 20 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
 - tUSDC test token with a public `faucet` (500 tUSDC, 5 minute cooldown per address).
 - Fee-sponsoring relay: full circle lifecycle run through it by `npm run seed`.
-- Passkey smart accounts: account deploy and a passkey-signed `create_circle` through the relay, run by `scripts/passkey-e2e.mjs` with a software authenticator.
-- All pages: landing, create, join, circle (pot ring, countdown, the esusu card of every round, actions, receipts), my circles. Mobile-first, checked at 375px.
+- Swaps and pay-for-someone run on testnet by `npm run seed`.
+- Passkey smart accounts, tested on a real phone by the builder through two full rounds and deposit withdrawal: account deploy and a passkey-signed `create_circle` through the relay, run by `scripts/passkey-e2e.mjs` with a software authenticator.
+- All pages: landing, create, join, circle (pot ring, countdown, the esusu card of every round, actions, swaps, pay-for, receipts), my circles with passport, public passport. Mobile-first with a bottom tab bar and a sticky action button, checked at 375px. Installable (web manifest).
 
 **Not verified / mocked**
-- The real browser passkey prompt (Windows Hello, Face ID, Android) was not clicked through by an automated test, because it needs a human finger. The same kit code path was run end to end with a software authenticator.
 - Freighter signing was not tested with the extension installed.
 - The naira figure is a fixed-rate estimate (`NEXT_PUBLIC_NGN_PER_USD`, default 1550), labelled as an estimate.
 - The relay's rate limit lives in memory, so it resets when the serverless function cold-starts. Fine for a testnet demo, not for production.
@@ -96,7 +113,8 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 
 **Next**
 - Blend yield behind a per-circle flag, split equally at the end.
-- Reminders (WhatsApp or SMS) before a round's deadline.
+- WhatsApp or SMS reminders (calendar reminders already work).
+- Pidgin, Yoruba, Igbo and Hausa language options.
 - Real testnet USDC from Circle as a token option.
 
 ## How to run
@@ -131,7 +149,7 @@ Environment variables (`.env.example`):
 Other commands:
 
 ```bash
-npm run test:contracts          # cargo test: all contract tests
+npm run test:contracts          # cargo test: all 22 contract tests
 bash scripts/deploy.sh          # build + deploy both contracts to testnet, writes .env.local
 npm run seed                    # with the app running: demo circle through the relay
 node scripts/passkey-e2e.mjs    # with the app running: passkey account + signed call

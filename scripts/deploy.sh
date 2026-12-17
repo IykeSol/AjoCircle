@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds, deploys and initialises the AjoCircle contracts on Stellar TESTNET.
+# Builds, deploys and initialises the Turnpot contracts on Stellar TESTNET.
 # Writes the contract IDs to .env.local (NEXT_PUBLIC_*) and contracts.testnet.json.
 #
 # Needs: Rust + wasm32v1-none target, Stellar CLI (stellar) on PATH.

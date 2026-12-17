@@ -1,13 +1,13 @@
-// Public, non-secret configuration. Defaults point at the AjoCircle testnet deployment
+// Public, non-secret configuration. Defaults point at the Turnpot testnet deployment
 // so a fresh clone works without editing anything. Override in .env.local.
 
 export const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://soroban-testnet.stellar.org";
 
 export const AJO_ID =
-  process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || "CDN4Q3KKABSWRAIDNNRMOJK6S4W2ZOANT5QDONXSLX6VQREOBNSG55T3";
+  process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || "CBX4WIFFPTU27QJRL3F6F4HFIFK7TOJ6JTCKEZUJ4DSQETGSDJS6O5RW";
 export const TUSDC_ID =
-  process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || "CCUSUVGMGLCFHV77ENBDXKF2L3QEFWID5KV4ELKDLKRIIV2IELRFPLWP";
+  process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || "CDCIS7Q43YGKPRPFRKDTSK6CM7VZVOFLXPC7R56TF2QAZDXA3OQDP4UV";
 
 /** The fee sponsor's public key. Used as the transaction source when simulating. */
 export const SPONSOR_PUBLIC =

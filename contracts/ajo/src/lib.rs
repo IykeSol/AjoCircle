@@ -1,5 +1,5 @@
 #![no_std]
-//! AjoCircle: a rotating savings circle (Ajo / Esusu / ROSCA) on Soroban.
+//! Turnpot: a rotating savings circle (Ajo / Esusu / ROSCA) on Soroban.
 //!
 //! Every member pays `amount` each round. Each round one member, in join order,
 //! receives the pot. A security deposit taken at join time covers missed
@@ -90,6 +90,29 @@ pub struct Member {
     pub paid_count: u32,
 }
 
+/// A person's savings record across every circle on this contract.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Passport {
+    pub address: Address,
+    pub circles_joined: u32,
+    pub circles_completed: u32,
+    pub paid_on_time: u32,
+    pub missed: u32,
+    pub pots_received: u32,
+    pub paid_for_others: u32,
+    pub total_saved: i128,
+}
+
+/// "Please swap your turn with mine." Waits until `to` accepts.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapRequest {
+    pub from: Address,
+    pub to: Address,
+    pub created_at: u64,
+}
+
 #[contracttype]
 #[derive(Clone)]
 enum Key {
@@ -98,6 +121,8 @@ enum Key {
     Round(u32, u32),
     Member(u32, Address),
     MemberCircles(Address),
+    Passport(Address),
+    Swaps(u32),
 }
 
 #[contracterror]
@@ -122,6 +147,9 @@ pub enum Error {
     Overflow = 16,
     NameTooLong = 17,
     CreatorCannotLeave = 18,
+    SwapNotAllowed = 19,
+    NoSuchSwap = 20,
+    SwapWithSelf = 21,
 }
 
 // ---------- events ----------
@@ -191,6 +219,37 @@ pub struct PaidOut {
     pub round: u32,
     pub pot: i128,
     pub shortfall: i128,
+}
+
+#[contractevent(topics = ["paidfor"])]
+pub struct PaidFor {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub payer: Address,
+    pub round: u32,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["swapask"])]
+pub struct SwapAsked {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub from: Address,
+    pub to: Address,
+}
+
+#[contractevent(topics = ["swapped"])]
+pub struct Swapped {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub a: Address,
+    pub b: Address,
+    pub seat_a: u32,
+    pub seat_b: u32,
 }
 
 #[contractevent(topics = ["completed"])]
@@ -292,6 +351,73 @@ fn remove_member_circle(env: &Env, who: &Address, id: u32) {
     bump(env, &key);
 }
 
+fn load_passport(env: &Env, who: &Address) -> Passport {
+    let key = Key::Passport(who.clone());
+    match env.storage().persistent().get::<_, Passport>(&key) {
+        Some(p) => {
+            bump(env, &key);
+            p
+        }
+        None => Passport {
+            address: who.clone(),
+            circles_joined: 0,
+            circles_completed: 0,
+            paid_on_time: 0,
+            missed: 0,
+            pots_received: 0,
+            paid_for_others: 0,
+            total_saved: 0,
+        },
+    }
+}
+
+fn save_passport(env: &Env, p: &Passport) {
+    let key = Key::Passport(p.address.clone());
+    env.storage().persistent().set(&key, p);
+    bump(env, &key);
+}
+
+fn load_swaps(env: &Env, id: u32) -> Vec<SwapRequest> {
+    let key = Key::Swaps(id);
+    let v: Vec<SwapRequest> = env.storage().persistent().get(&key).unwrap_or(Vec::new(env));
+    v
+}
+
+fn save_swaps(env: &Env, id: u32, v: &Vec<SwapRequest>) {
+    let key = Key::Swaps(id);
+    if v.is_empty() {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, v);
+        bump(env, &key);
+    }
+}
+
+/// Drop every swap request that involves `who`.
+fn drop_swaps_of(env: &Env, id: u32, who: &Address) {
+    let v = load_swaps(env, id);
+    let mut out = Vec::new(env);
+    for r in v.iter() {
+        if r.from != *who && r.to != *who {
+            out.push_back(r);
+        }
+    }
+    save_swaps(env, id, &out);
+}
+
+/// A seat can change hands only before it has collected (and before its round starts).
+fn swappable(env: &Env, c: &Circle, i: u32, j: u32) {
+    match c.status {
+        Status::Open => {}
+        Status::Active => {
+            if i <= c.round || j <= c.round {
+                panic_with_error!(env, Error::SwapNotAllowed);
+            }
+        }
+        Status::Completed => panic_with_error!(env, Error::SwapNotAllowed),
+    }
+}
+
 fn add(env: &Env, a: i128, b: i128) -> i128 {
     a.checked_add(b).unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
 }
@@ -359,6 +485,9 @@ fn do_join(env: &Env, mut c: Circle, member: Address) {
         },
     );
     add_member_circle(env, &member, circle_id);
+    let mut pp = load_passport(env, &member);
+    pp.circles_joined += 1;
+    save_passport(env, &pp);
     Joined { circle_id, member, position, deposit: c.deposit }.publish(env);
 }
 
@@ -457,6 +586,10 @@ impl AjoContract {
         save_circle(&env, &c);
         env.storage().persistent().remove(&Key::Member(circle_id, member.clone()));
         remove_member_circle(&env, &member, circle_id);
+        drop_swaps_of(&env, circle_id, &member);
+        let mut pp = load_passport(&env, &member);
+        pp.circles_joined = pp.circles_joined.saturating_sub(1);
+        save_passport(&env, &pp);
         if m.deposit_left > 0 {
             token::Client::new(&env, &c.token).transfer(
                 &env.current_contract_address(),
@@ -492,28 +625,15 @@ impl AjoContract {
     /// Pay this round's contribution.
     pub fn contribute(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
-        bump_instance(&env);
-        let c = load_circle(&env, circle_id);
-        if c.status != Status::Active {
-            panic_with_error!(&env, Error::NotActive);
-        }
-        let idx = position_of(&env, &c, &member);
-        let mut r = load_round(&env, circle_id, c.round);
-        if r.states.get(idx).unwrap() != PayState::Unpaid {
-            panic_with_error!(&env, Error::AlreadyPaid);
-        }
-        token::Client::new(&env, &c.token).transfer(
-            &member,
-            &env.current_contract_address(),
-            &c.amount,
-        );
-        r.states.set(idx, PayState::Paid);
-        r.pot = add(&env, r.pot, c.amount);
-        save_round(&env, circle_id, &r);
-        let mut m = load_member(&env, circle_id, &member);
-        m.paid_count += 1;
-        save_member(&env, circle_id, &m);
-        Contributed { circle_id, member, round: c.round, amount: c.amount }.publish(&env);
+        Self::pay(&env, circle_id, member.clone(), member);
+    }
+
+    /// Pay someone else's contribution for this round (family abroad, a friend
+    /// in a tight week). The member gets the on-time credit; the payer's
+    /// passport records the help.
+    pub fn contribute_for(env: Env, circle_id: u32, payer: Address, member: Address) {
+        payer.require_auth();
+        Self::pay(&env, circle_id, payer, member);
     }
 
     /// Pay this round's pot to its recipient. Anyone can call it once everyone
@@ -548,6 +668,9 @@ impl AjoContract {
             m.deposit_left = sub(&env, m.deposit_left, covered);
             m.missed += 1;
             save_member(&env, circle_id, &m);
+            let mut pp = load_passport(&env, &who);
+            pp.missed += 1;
+            save_passport(&env, &pp);
             r.pot = add(&env, r.pot, covered);
             r.shortfall = add(&env, r.shortfall, short);
             r.states.set(i, if short == 0 { PayState::Covered } else { PayState::Short });
@@ -569,6 +692,9 @@ impl AjoContract {
         let mut rm = load_member(&env, circle_id, &recipient);
         rm.received = true;
         save_member(&env, circle_id, &rm);
+        let mut rp = load_passport(&env, &recipient);
+        rp.pots_received += 1;
+        save_passport(&env, &rp);
 
         c.total_paid_out = add(&env, c.total_paid_out, r.pot);
         c.total_shortfall = add(&env, c.total_shortfall, r.shortfall);
@@ -586,6 +712,12 @@ impl AjoContract {
             c.status = Status::Completed;
             c.round = next;
             save_circle(&env, &c);
+            for a in c.members.iter() {
+                let mut pp = load_passport(&env, &a);
+                pp.circles_completed += 1;
+                save_passport(&env, &pp);
+            }
+            save_swaps(&env, circle_id, &Vec::new(&env));
             Completed { circle_id }.publish(&env);
         } else {
             c.round = next;
@@ -595,6 +727,92 @@ impl AjoContract {
             save_circle(&env, &c);
         }
         r.pot
+    }
+
+    /// Ask another member to swap payout turns with you. Both seats must still be
+    /// in the future. Replaces any earlier request you made in this circle.
+    pub fn request_swap(env: Env, circle_id: u32, from: Address, to: Address) {
+        from.require_auth();
+        bump_instance(&env);
+        if from == to {
+            panic_with_error!(&env, Error::SwapWithSelf);
+        }
+        let c = load_circle(&env, circle_id);
+        let i = position_of(&env, &c, &from);
+        let j = position_of(&env, &c, &to);
+        swappable(&env, &c, i, j);
+        let v = load_swaps(&env, circle_id);
+        let mut out = Vec::new(&env);
+        for r in v.iter() {
+            if r.from != from {
+                out.push_back(r);
+            }
+        }
+        out.push_back(SwapRequest { from: from.clone(), to: to.clone(), created_at: env.ledger().timestamp() });
+        save_swaps(&env, circle_id, &out);
+        SwapAsked { circle_id, from, to }.publish(&env);
+    }
+
+    /// Accept a swap request made to you. The two seats trade places.
+    pub fn accept_swap(env: Env, circle_id: u32, member: Address, requester: Address) {
+        member.require_auth();
+        bump_instance(&env);
+        let mut c = load_circle(&env, circle_id);
+        let v = load_swaps(&env, circle_id);
+        let mut found = false;
+        for r in v.iter() {
+            if r.from == requester && r.to == member {
+                found = true;
+            }
+        }
+        if !found {
+            panic_with_error!(&env, Error::NoSuchSwap);
+        }
+        let i = position_of(&env, &c, &requester);
+        let j = position_of(&env, &c, &member);
+        swappable(&env, &c, i, j);
+
+        c.members.set(i, member.clone());
+        c.members.set(j, requester.clone());
+        let mut a = load_member(&env, circle_id, &requester);
+        let mut b = load_member(&env, circle_id, &member);
+        a.position = j;
+        b.position = i;
+        save_member(&env, circle_id, &a);
+        save_member(&env, circle_id, &b);
+        // keep each round's pay states attached to the right person
+        if c.status == Status::Active {
+            for ri in 0..=c.round {
+                let mut r = load_round(&env, circle_id, ri);
+                let si = r.states.get(i).unwrap();
+                let sj = r.states.get(j).unwrap();
+                r.states.set(i, sj);
+                r.states.set(j, si);
+                save_round(&env, circle_id, &r);
+            }
+        }
+        save_circle(&env, &c);
+        drop_swaps_of(&env, circle_id, &requester);
+        drop_swaps_of(&env, circle_id, &member);
+        Swapped { circle_id, a: requester, b: member, seat_a: j, seat_b: i }.publish(&env);
+    }
+
+    /// Withdraw your pending swap request, or decline one made to you.
+    pub fn cancel_swap(env: Env, circle_id: u32, member: Address) {
+        member.require_auth();
+        bump_instance(&env);
+        drop_swaps_of(&env, circle_id, &member);
+    }
+
+    pub fn get_swaps(env: Env, circle_id: u32) -> Vec<SwapRequest> {
+        bump_instance(&env);
+        load_swaps(&env, circle_id)
+    }
+
+    /// Savings record for anyone, across all circles. Zeros for a newcomer.
+    pub fn get_passport(env: Env, who: Address) -> Passport {
+        bump_instance(&env);
+        load_passport(&env, &who)
     }
 
     /// Take back what is left of the deposit once the circle is completed.
@@ -687,6 +905,40 @@ impl AjoContract {
     pub fn circle_count(env: Env) -> u32 {
         let next: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(1);
         next - 1
+    }
+}
+
+impl AjoContract {
+    fn pay(env: &Env, circle_id: u32, payer: Address, member: Address) {
+        bump_instance(env);
+        let c = load_circle(env, circle_id);
+        if c.status != Status::Active {
+            panic_with_error!(env, Error::NotActive);
+        }
+        let idx = position_of(env, &c, &member);
+        let mut r = load_round(env, circle_id, c.round);
+        if r.states.get(idx).unwrap() != PayState::Unpaid {
+            panic_with_error!(env, Error::AlreadyPaid);
+        }
+        token::Client::new(env, &c.token).transfer(&payer, &env.current_contract_address(), &c.amount);
+        r.states.set(idx, PayState::Paid);
+        r.pot = add(env, r.pot, c.amount);
+        save_round(env, circle_id, &r);
+        let mut m = load_member(env, circle_id, &member);
+        m.paid_count += 1;
+        save_member(env, circle_id, &m);
+
+        let mut pp = load_passport(env, &member);
+        pp.paid_on_time += 1;
+        pp.total_saved = add(env, pp.total_saved, c.amount);
+        save_passport(env, &pp);
+        if payer != member {
+            let mut hp = load_passport(env, &payer);
+            hp.paid_for_others += 1;
+            save_passport(env, &hp);
+            PaidFor { circle_id, member: member.clone(), payer, round: c.round, amount: c.amount }.publish(env);
+        }
+        Contributed { circle_id, member, round: c.round, amount: c.amount }.publish(env);
     }
 }
 

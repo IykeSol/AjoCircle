@@ -135,7 +135,7 @@ export function Skeleton({ className = "" }: { className?: string }) {
 }
 
 export function Ring({ className = "" }: { className?: string }) {
-  // the AjoCircle mark: seats around a pot
+  // the Turnpot mark: seats around a pot
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
       <circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" strokeWidth="2.2" strokeDasharray="4.2 2.6" />

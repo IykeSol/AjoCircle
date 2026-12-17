@@ -31,11 +31,11 @@ export function Header() {
 
   const dark = path === "/";
   return (
-    <header className={dark ? "adire text-card" : "border-b border-line bg-paper/90 backdrop-blur"}>
+    <header className={dark ? "adire text-card" : "sticky top-0 z-30 border-b border-line bg-paper/90 backdrop-blur"}>
       <div className="mx-auto flex h-16 max-w-[1120px] items-center gap-4 px-5">
         <Link href="/" className="flex items-center gap-2 font-display text-[22px]">
           <Ring className={`size-7 ${dark ? "text-card" : "text-indigo"}`} />
-          AjoCircle
+          Turnpot
         </Link>
         <nav className="ml-auto hidden items-center gap-6 text-sm sm:flex">
           <Link href="/create" className="hover:underline underline-offset-4">Start a circle</Link>
@@ -76,11 +76,6 @@ export function Header() {
           )}
         </div>
       </div>
-      <nav className={`flex gap-5 overflow-x-auto px-5 pb-3 text-sm sm:hidden ${dark ? "" : ""}`}>
-        <Link href="/create" className="whitespace-nowrap underline underline-offset-4">Start a circle</Link>
-        <Link href="/join" className="whitespace-nowrap underline underline-offset-4">Join with a link</Link>
-        <Link href="/me" className="whitespace-nowrap underline underline-offset-4">My circles</Link>
-      </nav>
     </header>
   );
 }

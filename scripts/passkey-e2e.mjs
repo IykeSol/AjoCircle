@@ -104,13 +104,13 @@ const kit = new SmartAccountKit({
   relayerUrl: `${APP}/api/relay`,
   storage: new MemoryStorage(),
   rpId: RP_ID,
-  rpName: "AjoCircle",
+  rpName: "Turnpot",
   allowedOrigins: [ORIGIN],
   webAuthn,
 });
 
 console.log("1. creating passkey smart account through the relay…");
-const created = await kit.createWallet("AjoCircle", "e2e tester", { autoSubmit: true });
+const created = await kit.createWallet("Turnpot", "e2e tester", { autoSubmit: true });
 if (created.submitResult && !created.submitResult.success) {
   console.error(created.submitResult);
   process.exit(1);

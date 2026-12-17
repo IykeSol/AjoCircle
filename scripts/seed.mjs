@@ -58,11 +58,19 @@ async function call(kp, contract, method, args) {
 }
 
 async function friendbot(pk) {
-  const r = await fetch(`https://friendbot.stellar.org/?addr=${pk}`);
-  if (!r.ok && r.status !== 400) throw new Error(`friendbot ${r.status}`);
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(`https://friendbot.stellar.org/?addr=${pk}`);
+      if (r.ok || r.status === 400) return;
+      throw new Error(`friendbot ${r.status}`);
+    } catch (e) {
+      if (i >= 5) throw e;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
 }
 
-const names = ["Ngozi", "Ibrahim", "Ama"];
+const names = ["Ngozi", "Ibrahim", "Ama", "Kofi"];
 const people = names.map(() => Keypair.random());
 console.log("Funding demo accounts with Friendbot…");
 await Promise.all(people.map((p) => friendbot(p.publicKey())));
@@ -99,4 +107,12 @@ for (const [i, p] of people.entries()) {
   console.log(`pay     ${names[i].padEnd(8)} ${await call(p, AJO, "contribute", [u32(id), addr(p.publicKey())])}`);
 }
 console.log(`payout  round 1 ${await call(creator, AJO, "payout", [u32(id)])}`);
+
+// round 2: Kofi (seat 4) needs money sooner and swaps with Ama (seat 3)
+const [ngozi, ibrahim, ama, kofi] = people;
+console.log(`swap?   Kofi->Ama ${await call(kofi, AJO, "request_swap", [u32(id), addr(kofi.publicKey()), addr(ama.publicKey())])}`);
+console.log(`swap ok Ama       ${await call(ama, AJO, "accept_swap", [u32(id), addr(ama.publicKey()), addr(kofi.publicKey())])}`);
+// Ngozi covers Ibrahim's payment this round
+console.log(`cover   Ngozi->Ibrahim ${await call(ngozi, AJO, "contribute_for", [u32(id), addr(ngozi.publicKey()), addr(ibrahim.publicKey())])}`);
+console.log(`pay     Ngozi    ${await call(ngozi, AJO, "contribute", [u32(id), addr(ngozi.publicKey())])}`);
 console.log(`\nDemo circle: ${APP}/c/${id}`);

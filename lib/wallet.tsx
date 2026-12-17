@@ -45,7 +45,7 @@ function getKit() {
           webauthnVerifierAddress: WEBAUTHN_VERIFIER,
           relayerUrl: `${window.location.origin}/api/relay`,
           storage: new IndexedDBStorage(),
-          rpName: "AjoCircle",
+          rpName: "Turnpot",
           sessionExpiryMs: 30 * 24 * 60 * 60 * 1000,
         }),
     );
@@ -134,7 +134,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setBusy("Creating your passkey account");
     try {
       const kit = await getKit();
-      const r = await kit.createWallet("AjoCircle", name || "Ajo member", { autoSubmit: true });
+      const r = await kit.createWallet("Turnpot", name || "Ajo member", { autoSubmit: true });
       if (r.submitResult && !r.submitResult.success) {
         const er = r.submitResult.error as unknown;
         throw new Error(typeof er === "string" ? er : (er as { message?: string })?.message || "Could not create the account");
@@ -157,7 +157,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     try {
       const kit = await getKit();
       const r = await kit.connectWallet({ prompt: true });
-      if (!r || !kit.contractId) throw new Error("No AjoCircle account found for that passkey.");
+      if (!r || !kit.contractId) throw new Error("No Turnpot account found for that passkey.");
       localStorage.setItem(KIND_KEY, "passkey");
       setSigner(passkeySigner(kit, kit.contractId));
       return kit.contractId;

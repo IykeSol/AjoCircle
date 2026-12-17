@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ajo, PayState, Status, type Circle, type Round } from "@/lib/ajo";
+import { ajo, PayState, Status, type Circle, type Passport, type Round } from "@/lib/ajo";
+import { PassportCard } from "@/components/Passport";
 import { countdown, money, short } from "@/lib/format";
 import { useWallet } from "@/lib/wallet";
 import { useSignIn } from "@/components/SignIn";
@@ -15,6 +16,7 @@ export default function MePage() {
   const { open } = useSignIn();
   const [items, setItems] = useState<Item[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [pp, setPp] = useState<Passport | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -25,6 +27,7 @@ export default function MePage() {
   useEffect(() => {
     if (!w.address) return;
     setItems(null);
+    ajo.passport(w.address).then(setPp).catch(() => {});
     (async () => {
       try {
         const ids = await ajo.circlesOf(w.address!);
@@ -59,6 +62,12 @@ export default function MePage() {
     <Wrap>
       <p className="font-mono text-cap text-ink-soft">{short(w.address, 6)}</p>
       <h1 className="mt-1 font-display text-h2 md:text-h1">Your circles</h1>
+      {pp && (
+        <div className="mt-6">
+          <PassportCard p={pp} name="Your passport" />
+          <ShareRecord addr={w.address} />
+        </div>
+      )}
       {err && <div className="mt-6"><Notice tone="error">{err}</Notice></div>}
       {items === null ? (
         <div className="mt-8 grid gap-3"><Skeleton className="h-16" /><Skeleton className="h-16" /></div>
@@ -107,4 +116,21 @@ export default function MePage() {
 
 function Wrap({ children }: { children: React.ReactNode }) {
   return <div className="mx-auto max-w-[860px] px-5 py-10 md:py-16">{children}</div>;
+}
+
+function ShareRecord({ addr }: { addr: string }) {
+  const [done, setDone] = useState(false);
+  const url = typeof window !== "undefined" ? `${window.location.origin}/p/${addr}` : `/p/${addr}`;
+  return (
+    <button
+      className="mt-3 text-sm text-indigo underline underline-offset-4"
+      onClick={async () => {
+        await navigator.clipboard.writeText(url).catch(() => {});
+        setDone(true);
+        setTimeout(() => setDone(false), 1800);
+      }}
+    >
+      {done ? "Link copied" : "Copy a link to my savings record"}
+    </button>
+  );
 }

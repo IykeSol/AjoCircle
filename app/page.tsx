@@ -27,6 +27,29 @@ const STEPS = [
   },
 ];
 
+const FEATURES = [
+  {
+    tag: "PASSPORT",
+    title: "A savings record that follows you",
+    body: "Every on-time payment and every miss is written to your Savings Passport, across every circle. Before you join a stranger's circle, check theirs. Before they let you in, they can check yours.",
+  },
+  {
+    tag: "SWAP",
+    title: "Trade turns when life happens",
+    body: "School fees due early? Ask another member to swap seats. If they accept, the order changes for everyone to see, and nobody's money moves.",
+  },
+  {
+    tag: "COVER",
+    title: "Pay for someone you love",
+    body: "Family abroad can pay a member's share straight into the pot. The member keeps a clean record, and the helper's kindness is on record too.",
+  },
+  {
+    tag: "REMIND",
+    title: "Never miss the deadline",
+    body: "Add the round's closing time to your phone calendar in one tap, and install Turnpot on your home screen like an app.",
+  },
+];
+
 export default function Home() {
   return (
     <>
@@ -95,6 +118,30 @@ export default function Home() {
         </div>
       </section>
 
+      {/* what makes it different */}
+      <section className="mx-auto max-w-[1120px] px-5 py-20 md:py-28">
+        <div className="grid gap-10 md:grid-cols-[0.8fr_1.2fr]">
+          <div>
+            <p className="font-mono text-cap uppercase tracking-[0.18em] text-palm">Built for real Ajo life</p>
+            <h2 className="mt-3 font-display text-h2">Things your notebook could never do.</h2>
+            <p className="mt-4 max-w-[44ch] text-ink-soft">
+              Real circles bend: someone needs the money early, a brother abroad pays for his sister, a new person wants in. Turnpot handles that without anyone holding the cash.
+            </p>
+          </div>
+          <ul className="border-t-[1.5px] border-dashed border-line">
+            {FEATURES.map((f) => (
+              <li key={f.tag} className="ledger-rule grid grid-cols-[88px_1fr] gap-4 py-6">
+                <span className="mt-1 h-fit justify-self-start rounded-sm border border-ink/70 px-1.5 py-0.5 font-mono text-[11px] tracking-[0.12em]">{f.tag}</span>
+                <div>
+                  <h3 className="text-lead font-medium">{f.title}</h3>
+                  <p className="mt-1 text-ink-soft">{f.body}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
       {/* live circles */}
       <section className="mx-auto max-w-[1120px] px-5 py-20">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -126,7 +173,7 @@ export default function Home() {
             </div>
             <div>
               <dt className="font-medium">Fees are paid for you</dt>
-              <dd className="mt-1 text-card/75">AjoCircle pays the tiny network fee on every action, so members never need to buy XLM first.</dd>
+              <dd className="mt-1 text-card/75">Turnpot pays the tiny network fee on every action, so members never need to buy XLM first.</dd>
             </div>
             <div>
               <dt className="font-medium">Receipts anyone can check</dt>

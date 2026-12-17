@@ -1,6 +1,6 @@
-# AjoCircle design system
+# Turnpot design system
 
-Direction: **the esusu card, made digital.** Offline, an Ajo collector keeps a paper card and stamps a box each time you pay. AjoCircle borrows that object: warm paper, indigo ink like adire cloth, rubber-stamp marks for payments, and a ledger feel for numbers. It should feel like something your aunty already trusts, not a crypto dashboard.
+Direction: **the esusu card, made digital.** Offline, an Ajo collector keeps a paper card and stamps a box each time you pay. Turnpot borrows that object: warm paper, indigo ink like adire cloth, rubber-stamp marks for payments, and a ledger feel for numbers. It should feel like something your aunty already trusts, not a crypto dashboard.
 
 Not based on studied reference sites (UXKIN was not connected). Based on the audience and the offline ritual.
 

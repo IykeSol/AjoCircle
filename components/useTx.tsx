@@ -8,7 +8,7 @@ const WORDS: Record<Phase, string> = {
   idle: "",
   simulating: "Checking with the network",
   signing: "Confirm with your passkey",
-  sending: "Sending (fees paid by AjoCircle)",
+  sending: "Sending (fees paid by Turnpot)",
   done: "Done",
   error: "",
 };

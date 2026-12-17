@@ -1,16 +1,17 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { actions, ajo, circleHistory, PayState, Status, type Circle, type HistoryItem, type Member, type Round } from "@/lib/ajo";
+import { actions, ajo, circleHistory, PayState, Status, type Circle, type HistoryItem, type Member, type Passport, type Round, type SwapRequest } from "@/lib/ajo";
 import { countdown, initials, money, naira, periodLabel, short } from "@/lib/format";
 import { useWallet } from "@/lib/wallet";
 import { useSignIn } from "@/components/SignIn";
 import { useTx } from "@/components/useTx";
 import { PotRing } from "@/components/PotRing";
 import { STATUS_CLS, STATUS_WORD } from "@/components/RecentCircles";
-import { AddrLink, Button, Card, Notice, Skeleton, Stamp, TxLink } from "@/components/ui";
+import { AddrLink, Button, Card, Notice, Skeleton, Stamp, TxLink, inputCls } from "@/components/ui";
+import { TrustChip } from "@/components/Passport";
 
-type Data = { circle: Circle; members: Member[]; rounds: Round[] };
+type Data = { circle: Circle; members: Member[]; rounds: Round[]; passports: Record<string, Passport>; swaps: SwapRequest[] };
 
 export default function CirclePage({ params }: { params: Promise<{ id: string }> }) {
   const { id: idStr } = use(params);
@@ -28,12 +29,17 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
 
   const load = useCallback(async () => {
     try {
-      const circle = await ajo.getCircle(id);
-      const members = await ajo.getMembers(id);
+      const [circle, members] = await Promise.all([ajo.getCircle(id), ajo.getMembers(id)]);
       const lastRound = circle.status === Status.Open ? -1 : Math.min(circle.round, circle.members.length - 1);
-      const rounds = await Promise.all(Array.from({ length: lastRound + 1 }, (_, i) => ajo.getRound(id, i)));
+      const [rounds, pps, swaps] = await Promise.all([
+        Promise.all(Array.from({ length: lastRound + 1 }, (_, i) => ajo.getRound(id, i))),
+        Promise.all(circle.members.map((m) => ajo.passport(m).catch(() => null))),
+        ajo.swaps(id).catch(() => [] as SwapRequest[]),
+      ]);
+      const passports: Record<string, Passport> = {};
+      pps.forEach((p, i) => p && (passports[circle.members[i]] = p));
       createdRef.current = circle.created_at;
-      setData({ circle, members, rounds });
+      setData({ circle, members, rounds, passports, swaps });
       setErr(null);
     } catch (e) {
       const m = String((e as Error)?.message || e);
@@ -80,7 +86,7 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
   if (err && !data) return <Empty title="We could not reach the network." body={err} />;
   if (!data) return <Loading />;
 
-  const { circle: c, members, rounds } = data;
+  const { circle: c, members, rounds, passports, swaps } = data;
   const me = w.address;
   const myIndex = me ? c.members.indexOf(me) : -1;
   const meMember = myIndex >= 0 ? members[myIndex] : null;
@@ -93,10 +99,34 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
   const myState = cur && myIndex >= 0 ? cur.states[myIndex] : null;
   const pot = c.amount * BigInt(c.status === Status.Open ? c.max_members : c.members.length || 1);
   const shareUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
+  const outgoing = me ? swaps.find((x) => x.from === me) : undefined;
+  const incoming = me ? swaps.filter((x) => x.to === me) : [];
+  const canSwap = myIndex >= 0 && (c.status === Status.Open || (c.status === Status.Active && myIndex > c.round));
+  const swapTargets = c.members
+    .map((m, i) => ({ m, i }))
+    .filter(({ m, i }) => m !== me && (c.status === Status.Open || (c.status === Status.Active && i > c.round)));
+  const unpaidOthers = cur ? c.members.map((m, i) => ({ m, i })).filter(({ m, i }) => m !== me && cur.states[i] === PayState.Unpaid) : [];
+  const seatOf = (addr: string) => c.members.indexOf(addr) + 1;
+
+  // the one thing this person should do next, pinned to the bottom on phones
+  type Primary = { label: string; tone: "primary" | "palm" | "secondary"; run: () => void } | null;
+  let primary: Primary = null;
+  if (!me) primary = { label: "Sign in to take part", tone: "primary", run: () => ensureSigner().catch(() => {}) };
+  else if (c.status === Status.Open && myIndex < 0 && c.members.length < c.max_members)
+    primary = { label: `Join · ${money(c.deposit)} deposit`, tone: "primary", run: () => act("Joining", (s, o) => actions.join(s, id, o)) };
+  else if (c.status === Status.Open && isCreator && c.members.length >= 2)
+    primary = { label: `Start with ${c.members.length} people`, tone: "primary", run: () => act("Starting the circle", (s, o) => actions.start(s, id, o)) };
+  else if (myState === PayState.Unpaid)
+    primary = { label: `Pay ${money(c.amount)}`, tone: "palm", run: () => act("Paying in", (s, o) => actions.contribute(s, id, o)) };
+  else if (canPayout && cur)
+    primary = { label: `Release the pot to ${cur.recipient === me ? "me" : `seat ${c.round + 1}`}`, tone: "secondary", run: () => act("Releasing the pot", (s, o) => actions.payout(s, id, o)) };
+  else if (c.status === Status.Completed && meMember && meMember.deposit_left > 0n)
+    primary = { label: `Take back ${money(meMember.deposit_left)}`, tone: "primary", run: () => act("Taking back your deposit", (s, o) => actions.withdraw(s, id, o)) };
+
   const needsFunds = bal !== null && ((c.status === Status.Open && myIndex < 0 && bal < c.deposit) || (myState === PayState.Unpaid && bal < c.amount));
 
   return (
-    <div className="mx-auto max-w-[1120px] px-5 py-8 md:py-12">
+    <div className={`mx-auto max-w-[1120px] px-5 py-8 md:py-12 ${primary ? "pb-28 lg:pb-12" : ""}`}>
       {/* title */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -164,22 +194,23 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
               {c.members.length === 0 ? (
                 <p className="text-ink-soft">Nobody yet.</p>
               ) : (
-                <table className="w-full min-w-[420px] border-collapse">
+                <table className="w-full border-collapse">
                   <thead>
                     <tr className="font-mono text-[11px] text-ink-soft">
                       <th className="pb-2 text-left font-normal">Seat</th>
                       {c.members.map((_, i) => (
                         <th key={i} className={`pb-2 font-normal ${c.status === Status.Active && i === c.round ? "text-palm" : ""}`}>R{i + 1}</th>
                       ))}
-                      <th className="pb-2 text-right font-normal">Deposit left</th>
+                      <th className="hidden pb-2 text-right font-normal sm:table-cell">Deposit left</th>
                     </tr>
                   </thead>
                   <tbody>
                     {members.map((m, r) => (
                       <tr key={m.address} className={`border-t-[1.5px] border-dashed border-line ${m.address === me ? "bg-palm/5" : ""}`}>
-                        <td className="py-2.5 pr-3 text-sm">
+                        <td className="py-2.5 pr-2 text-sm">
                           <span className="font-mono text-ink-soft">{r + 1}.</span> <AddrLink addr={m.address} me={m.address === me} />
                           {m.address === c.creator && <span className="ml-1 text-cap text-ink-soft">(creator)</span>}
+                          <span className="mt-1 block"><TrustChip p={passports[m.address]} /></span>
                         </td>
                         {c.members.map((_, col) => {
                           const st = rounds[col]?.states[r] ?? PayState.Unpaid;
@@ -187,12 +218,12 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                           return (
                             <td key={col} className="py-2 text-center">
                               <span className={`inline-grid rounded-full ${isRecipientCell ? "outline-2 outline-offset-2 outline-dashed outline-palm/40" : ""}`} title={isRecipientCell ? "Collects this round" : undefined}>
-                                <Stamp state={st} tag={initials(m.address)} seed={r * 7 + col} size={34} />
+                                <Stamp state={st} tag={initials(m.address)} seed={r * 7 + col} size={c.members.length > 5 ? 28 : 32} />
                               </span>
                             </td>
                           );
                         })}
-                        <td className="py-2 text-right font-mono text-sm">
+                        <td className="hidden py-2 text-right font-mono text-sm sm:table-cell">
                           {money(m.deposit_left).replace(" tUSDC", "")}
                           {m.missed > 0 && <span className="block text-[11px] text-clay">missed {m.missed}</span>}
                         </td>
@@ -305,6 +336,53 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
             </div>
           </Card>
 
+          {cur && me && unpaidOthers.length > 0 && (
+            <Card className="p-5">
+              <h2 className="font-display text-lead">Pay for someone</h2>
+              <p className="mt-1 text-sm text-ink-soft">Covering a friend this round? It counts as on time for them, and your passport records the help.</p>
+              <ul className="mt-3 grid gap-2">
+                {unpaidOthers.map(({ m, i }) => (
+                  <li key={m} className="flex items-center justify-between gap-3 border-t-[1.5px] border-dashed border-line pt-2">
+                    <span className="text-sm">Seat {i + 1} · <span className="font-mono">{short(m)}</span></span>
+                    <Button tone="quiet" onClick={() => act(`Paying for seat ${i + 1}`, (s, o) => actions.contributeFor(s, id, m, o))}>Cover {money(c.amount)}</Button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          {myIndex >= 0 && c.status !== Status.Completed && (incoming.length > 0 || outgoing || canSwap) && (
+            <Card className="p-5">
+              <h2 className="font-display text-lead">Swap your turn</h2>
+              {incoming.map((x) => (
+                <div key={x.from} className="mt-3 rounded-ctl border-l-[3px] border-palm bg-paper p-3 text-sm">
+                  <p>Seat {seatOf(x.from)} wants to swap with you. You would collect in round {seatOf(x.from)} instead of round {myIndex + 1}.</p>
+                  <div className="mt-2 flex gap-4">
+                    <Button tone="quiet" onClick={() => act("Swapping turns", (s, o) => actions.acceptSwap(s, id, x.from, o))}>Accept swap</Button>
+                    <Button tone="quiet" className="text-clay" onClick={() => act("Declining", (s, o) => actions.cancelSwap(s, id, o))}>Decline</Button>
+                  </div>
+                </div>
+              ))}
+              {outgoing ? (
+                <div className="mt-3 text-sm">
+                  <p>You asked seat {seatOf(outgoing.to)} to swap. Waiting for them to accept.</p>
+                  <Button tone="quiet" className="mt-1" onClick={() => act("Cancelling request", (s, o) => actions.cancelSwap(s, id, o))}>Cancel request</Button>
+                </div>
+              ) : canSwap && swapTargets.length > 0 ? (
+                <SwapAsk targets={swapTargets} onAsk={(to) => act("Asking to swap", (s, o) => actions.requestSwap(s, id, to, o))} busy={tx.busy} />
+              ) : !incoming.length ? (
+                <p className="mt-1 text-sm text-ink-soft">Your turn has come, so it can no longer be swapped.</p>
+              ) : null}
+            </Card>
+          )}
+
+          {cur && myIndex >= 0 && msLeft > 0 && (
+            <Card className="p-5">
+              <p className="text-sm">Round {c.round + 1} closes {new Date(deadlineMs).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.</p>
+              <Button tone="quiet" className="mt-1" onClick={() => downloadIcs(c, cur, shareUrl)}>Add a reminder to my calendar</Button>
+            </Card>
+          )}
+
           {me && (
             <Card className="p-5">
               <p className="flex items-baseline justify-between text-sm">
@@ -325,8 +403,62 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
           )}
         </aside>
       </div>
+
+      {primary && (
+        <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-20 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur sm:bottom-0 lg:hidden">
+          {tx.phase !== "idle" && <div className="-mt-3 mb-2">{tx.view}</div>}
+          <Button tone={primary.tone} className="w-full" loading={tx.busy} onClick={primary.run}>{primary.label}</Button>
+        </div>
+      )}
     </div>
   );
+}
+
+function SwapAsk({ targets, onAsk, busy }: { targets: { m: string; i: number }[]; onAsk: (to: string) => void; busy: boolean }) {
+  const [to, setTo] = useState(targets[0]?.m ?? "");
+  return (
+    <div className="mt-2 grid gap-2">
+      <p className="text-sm text-ink-soft">Need the money sooner, or later? Ask someone to trade seats. It only happens if they accept.</p>
+      <label htmlFor="swap-to" className="sr-only">Seat to swap with</label>
+      <select id="swap-to" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)}>
+        {targets.map(({ m, i }) => (
+          <option key={m} value={m}>Seat {i + 1} ({short(m)}), collects in round {i + 1}</option>
+        ))}
+      </select>
+      <Button tone="secondary" onClick={() => onAsk(to)} loading={busy} disabled={!to}>Ask to swap</Button>
+    </div>
+  );
+}
+
+function downloadIcs(c: Circle, r: Round, url: string) {
+  const end = new Date(Number(r.deadline) * 1000);
+  const start = new Date(end.getTime() - 15 * 60 * 1000);
+  const f = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Turnpot//EN",
+    "BEGIN:VEVENT",
+    `UID:turnpot-${c.id}-${r.index}@turnpot`,
+    `DTSTAMP:${f(new Date())}`,
+    `DTSTART:${f(start)}`,
+    `DTEND:${f(end)}`,
+    `SUMMARY:Turnpot: pay ${money(c.amount)} for ${c.name}`,
+    `DESCRIPTION:Round ${r.index + 1} closes now. Pay here: ${url}`,
+    `URL:${url}`,
+    "BEGIN:VALARM",
+    "TRIGGER:-PT30M",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Turnpot payment due soon",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
+  a.download = `turnpot-round-${r.index + 1}.ics`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function Stat({ k, v, accent }: { k: string; v: string; accent?: boolean }) {
@@ -352,6 +484,9 @@ const KIND_WORDS: Record<string, string> = {
   payout: "Pot paid out",
   completed: "Circle finished",
   withdrew: "Deposit returned",
+  paidfor: "Paid by a friend",
+  swapask: "Asked to swap turns",
+  swapped: "Turns swapped",
 };
 
 function HistRow({ h, me }: { h: HistoryItem; me: string | null }) {
@@ -374,7 +509,7 @@ function HistRow({ h, me }: { h: HistoryItem; me: string | null }) {
 
 function ShareBox({ url, name, amount, period }: { url: string; name: string; amount: string; period: string }) {
   const [copied, setCopied] = useState(false);
-  const text = `Join my Ajo "${name}" on AjoCircle: ${amount} ${period}. ${url}`;
+  const text = `Join my Ajo "${name}" on Turnpot: ${amount} ${period}. ${url}`;
   return (
     <div className="mt-3 grid gap-2">
       <div className="flex items-center gap-2 rounded-ctl border-[1.5px] border-dashed border-line bg-paper px-3 py-2">

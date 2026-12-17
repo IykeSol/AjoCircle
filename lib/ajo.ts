@@ -70,6 +70,19 @@ export type Member = {
   paid_count: number;
 };
 
+export type Passport = {
+  address: string;
+  circles_joined: number;
+  circles_completed: number;
+  paid_on_time: number;
+  missed: number;
+  pots_received: number;
+  paid_for_others: number;
+  total_saved: bigint;
+};
+
+export type SwapRequest = { from: string; to: string; created_at: bigint };
+
 export type Signer = {
   kind: "passkey" | "freighter";
   address: string;
@@ -96,6 +109,9 @@ const ERRORS: Record<number, string> = {
   16: "Those numbers are too large.",
   17: "That name is too long. Keep it under 48 letters.",
   18: "The creator cannot leave their own circle.",
+  19: "Only turns that have not started yet can be swapped.",
+  20: "That swap request is no longer open.",
+  21: "You cannot swap with yourself.",
 };
 const TOKEN_ERRORS: Record<number, string> = {
   1: "Amounts cannot be negative.",
@@ -177,6 +193,20 @@ export const ajo = {
   listCircles: async (start = 0, limit = 20) =>
     (await read<Circle[]>(AJO_ID, "list_circles", [a.u32(start), a.u32(limit)])).map(normCircle),
   circlesOf: async (who: string) => (await read<number[]>(AJO_ID, "circles_of", [a.addr(who)])).map(Number),
+  passport: async (who: string): Promise<Passport> => {
+    const p = await read<Passport>(AJO_ID, "get_passport", [a.addr(who)]);
+    return {
+      ...p,
+      circles_joined: Number(p.circles_joined),
+      circles_completed: Number(p.circles_completed),
+      paid_on_time: Number(p.paid_on_time),
+      missed: Number(p.missed),
+      pots_received: Number(p.pots_received),
+      paid_for_others: Number(p.paid_for_others),
+      total_saved: BigInt(p.total_saved),
+    };
+  },
+  swaps: async (id: number) => read<SwapRequest[]>(AJO_ID, "get_swaps", [a.u32(id)]),
   balance: async (who: string) => BigInt(await read<bigint>(TUSDC_ID, "balance", [a.addr(who)])),
 };
 
@@ -258,6 +288,14 @@ export const actions = {
   start: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) => invoke(s, AJO_ID, "start", [a.u32(id)], onStep),
   contribute: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
     invoke(s, AJO_ID, "contribute", [a.u32(id), a.addr(s.address)], onStep),
+  contributeFor: (s: Signer, id: number, member: string, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "contribute_for", [a.u32(id), a.addr(s.address), a.addr(member)], onStep),
+  requestSwap: (s: Signer, id: number, to: string, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "request_swap", [a.u32(id), a.addr(s.address), a.addr(to)], onStep),
+  acceptSwap: (s: Signer, id: number, from: string, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "accept_swap", [a.u32(id), a.addr(s.address), a.addr(from)], onStep),
+  cancelSwap: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "cancel_swap", [a.u32(id), a.addr(s.address)], onStep),
   payout: (s: Signer | null, id: number, onStep?: Parameters<typeof invoke>[4]) =>
     invoke(s, AJO_ID, "payout", [a.u32(id)], onStep),
   withdraw: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>

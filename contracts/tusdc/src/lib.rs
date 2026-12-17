@@ -1,5 +1,5 @@
 #![no_std]
-//! tUSDC: a TEST stablecoin for AjoCircle on Stellar testnet. It has no value.
+//! tUSDC: a TEST stablecoin for Turnpot (deployed name: AjoCircle) on Stellar testnet. It has no value.
 //!
 //! It follows the standard token call shapes (balance, transfer, decimals, name,
 //! symbol, approve, allowance, transfer_from, burn) so the Ajo contract can use

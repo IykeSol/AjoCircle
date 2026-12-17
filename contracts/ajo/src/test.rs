@@ -307,3 +307,110 @@ fn list_circles_newest_first() {
     assert_eq!(s.ajo.circle_count(), 3);
 }
 
+
+#[test]
+fn passport_tracks_history() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 3, 3, DEPOSIT);
+    s.ajo.start(&id);
+    // round 0: members[2] misses
+    s.ajo.contribute(&id, &members[0]);
+    s.ajo.contribute(&id, &members[1]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    s.ajo.payout(&id);
+    for _ in 1..3 {
+        for m in &members {
+            s.ajo.contribute(&id, m);
+        }
+        s.ajo.payout(&id);
+    }
+    let p0 = s.ajo.get_passport(&members[0]);
+    assert_eq!(p0.circles_joined, 1);
+    assert_eq!(p0.circles_completed, 1);
+    assert_eq!(p0.paid_on_time, 3);
+    assert_eq!(p0.missed, 0);
+    assert_eq!(p0.pots_received, 1);
+    assert_eq!(p0.total_saved, AMOUNT * 3);
+    let p2 = s.ajo.get_passport(&members[2]);
+    assert_eq!(p2.paid_on_time, 2);
+    assert_eq!(p2.missed, 1);
+    let nobody = s.ajo.get_passport(&Address::generate(&s.env));
+    assert_eq!(nobody.circles_joined, 0);
+}
+
+#[test]
+fn pay_for_someone_else() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, 0);
+    s.ajo.start(&id);
+    let uncle = funded(&s);
+    s.ajo.contribute_for(&id, &uncle, &members[1]);
+    assert_eq!(s.token.balance(&uncle), 1_000 * UNIT - AMOUNT);
+    assert_eq!(s.token.balance(&members[1]), 1_000 * UNIT);
+    assert_eq!(s.ajo.get_round(&id, &0).states.get(1).unwrap(), PayState::Paid);
+    assert_eq!(s.ajo.get_passport(&members[1]).paid_on_time, 1);
+    assert_eq!(s.ajo.get_passport(&uncle).paid_for_others, 1);
+    assert_err!(s.ajo.try_contribute(&id, &members[1]), Error::AlreadyPaid);
+}
+
+#[test]
+fn swap_turns_in_future_rounds() {
+    let s = setup();
+    let (id, m) = circle_with(&s, 4, 4, DEPOSIT);
+    s.ajo.start(&id);
+    for x in &m {
+        s.ajo.contribute(&id, x);
+    }
+    s.ajo.payout(&id); // round 0 done, now round 1
+    s.ajo.contribute(&id, &m[3]); // seat 3 already paid in round 1
+
+    // seat 1 is collecting now: cannot swap
+    assert_err!(s.ajo.try_request_swap(&id, &m[1], &m[3]), Error::SwapNotAllowed);
+    assert_err!(s.ajo.try_request_swap(&id, &m[3], &m[3]), Error::SwapWithSelf);
+
+    s.ajo.request_swap(&id, &m[3], &m[2]);
+    assert_eq!(s.ajo.get_swaps(&id).len(), 1);
+    assert_err!(s.ajo.try_accept_swap(&id, &m[1], &m[3]), Error::NoSuchSwap);
+    s.ajo.accept_swap(&id, &m[2], &m[3]);
+
+    let c = s.ajo.get_circle(&id);
+    assert_eq!(c.members.get(2).unwrap(), m[3]);
+    assert_eq!(c.members.get(3).unwrap(), m[2]);
+    assert_eq!(s.ajo.get_member(&id, &m[3]).position, 2);
+    assert_eq!(s.ajo.get_swaps(&id).len(), 0);
+    // m[3]'s payment in round 1 moved with them to index 2
+    let r1 = s.ajo.get_round(&id, &1);
+    assert_eq!(r1.states.get(2).unwrap(), PayState::Paid);
+    assert_eq!(r1.states.get(3).unwrap(), PayState::Unpaid);
+    // and past rounds too
+    assert_eq!(s.ajo.get_round(&id, &0).states.get(2).unwrap(), PayState::Paid);
+
+    // finish: m[3] now collects in round 2
+    for x in [&m[0], &m[1], &m[2]] {
+        s.ajo.contribute(&id, x);
+    }
+    s.ajo.payout(&id);
+    for x in &m {
+        s.ajo.contribute(&id, x);
+    }
+    s.ajo.payout(&id);
+    assert_eq!(s.ajo.get_round(&id, &2).recipient, m[3]);
+    for x in &m {
+        s.ajo.contribute(&id, x);
+    }
+    s.ajo.payout(&id);
+    assert_eq!(s.ajo.get_round(&id, &3).recipient, m[2]);
+    assert_eq!(s.ajo.get_circle(&id).status, Status::Completed);
+}
+
+#[test]
+fn cancel_swap_and_swap_while_open() {
+    let s = setup();
+    let (id, m) = circle_with(&s, 3, 3, 0);
+    s.ajo.request_swap(&id, &m[2], &m[0]);
+    s.ajo.cancel_swap(&id, &m[2]);
+    assert_eq!(s.ajo.get_swaps(&id).len(), 0);
+    s.ajo.request_swap(&id, &m[2], &m[0]);
+    s.ajo.accept_swap(&id, &m[0], &m[2]);
+    assert_eq!(s.ajo.get_circle(&id).members.get(0).unwrap(), m[2]);
+}
