@@ -6,7 +6,7 @@ Millions of people in Nigeria and across West Africa save through Ajo: every mem
 
 Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase, no wallet app, and no XLM: Turnpot pays every network fee.
 
-**Live demo: https://ajocircle-liard.vercel.app** (demo circle: [/c/1](https://ajocircle-liard.vercel.app/c/1))
+**Live demo: https://turnpot-app.vercel.app** (demo circle: [/c/1](https://turnpot-app.vercel.app/c/1)). The older address ajocircle-liard.vercel.app serves the same app, but passkeys are tied to the address you signed up on.
 
 > Everything runs on **Stellar testnet**. tUSDC is a test token with no value.
 
