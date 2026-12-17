@@ -1,0 +1,694 @@
+#![no_std]
+//! AjoCircle: a rotating savings circle (Ajo / Esusu / ROSCA) on Soroban.
+//!
+//! Every member pays `amount` each round. Each round one member, in join order,
+//! receives the pot. A security deposit taken at join time covers missed
+//! payments. If a deposit is too small, the pot is paid short and the shortfall
+//! is recorded on-chain instead of reverting, so one missing member can never
+//! freeze everybody else's money.
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
+    Address, Env, String, Vec,
+};
+
+const DAY_LEDGERS: u32 = 17_280;
+const BUMP_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+const BUMP_TO: u32 = 120 * DAY_LEDGERS;
+
+pub const MIN_MEMBERS: u32 = 2;
+pub const MAX_MEMBERS: u32 = 12;
+pub const MIN_PERIOD_SECS: u64 = 60;
+pub const MAX_PERIOD_SECS: u64 = 366 * 24 * 60 * 60;
+pub const MAX_NAME_LEN: u32 = 48;
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    Open = 0,
+    Active = 1,
+    Completed = 2,
+}
+
+/// What happened to one member's payment in one round.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum PayState {
+    /// Not paid yet (round still running).
+    Unpaid = 0,
+    /// Paid on time by the member.
+    Paid = 1,
+    /// Missed, fully covered from the member's security deposit.
+    Covered = 2,
+    /// Missed, and the deposit could not cover all of it: the pot was paid short.
+    Short = 3,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Circle {
+    pub id: u32,
+    pub name: String,
+    pub creator: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub period_secs: u64,
+    pub max_members: u32,
+    pub deposit: i128,
+    pub members: Vec<Address>,
+    pub status: Status,
+    pub round: u32,
+    pub round_start: u64,
+    pub created_at: u64,
+    pub total_paid_out: i128,
+    pub total_shortfall: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Round {
+    pub index: u32,
+    pub recipient: Address,
+    pub states: Vec<PayState>,
+    pub started_at: u64,
+    pub deadline: u64,
+    pub paid_out: bool,
+    pub pot: i128,
+    pub shortfall: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Member {
+    pub address: Address,
+    pub position: u32,
+    pub deposit_left: i128,
+    pub received: bool,
+    pub missed: u32,
+    pub paid_count: u32,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum Key {
+    NextId,
+    Circle(u32),
+    Round(u32, u32),
+    Member(u32, Address),
+    MemberCircles(Address),
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    InvalidAmount = 1,
+    InvalidPeriod = 2,
+    InvalidMemberCount = 3,
+    CircleNotFound = 4,
+    NotOpen = 5,
+    CircleFull = 6,
+    AlreadyMember = 7,
+    NotCreator = 8,
+    NotEnoughMembers = 9,
+    NotActive = 10,
+    NotMember = 11,
+    AlreadyPaid = 12,
+    PayoutNotDue = 13,
+    NotCompleted = 14,
+    NothingToWithdraw = 15,
+    Overflow = 16,
+    NameTooLong = 17,
+    CreatorCannotLeave = 18,
+}
+
+// ---------- events ----------
+
+#[contractevent(topics = ["created"])]
+pub struct CircleCreated {
+    #[topic]
+    pub circle_id: u32,
+    pub creator: Address,
+    pub amount: i128,
+    pub max_members: u32,
+}
+
+#[contractevent(topics = ["joined"])]
+pub struct Joined {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub position: u32,
+    pub deposit: i128,
+}
+
+#[contractevent(topics = ["left"])]
+pub struct Left {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+}
+
+#[contractevent(topics = ["started"])]
+pub struct Started {
+    #[topic]
+    pub circle_id: u32,
+    pub members: u32,
+    pub first_deadline: u64,
+}
+
+#[contractevent(topics = ["paid"])]
+pub struct Contributed {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub round: u32,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["missed"])]
+pub struct Missed {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub round: u32,
+    pub covered: i128,
+    pub shortfall: i128,
+}
+
+#[contractevent(topics = ["payout"])]
+pub struct PaidOut {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub recipient: Address,
+    pub round: u32,
+    pub pot: i128,
+    pub shortfall: i128,
+}
+
+#[contractevent(topics = ["completed"])]
+pub struct Completed {
+    #[topic]
+    pub circle_id: u32,
+}
+
+#[contractevent(topics = ["withdrew"])]
+pub struct Withdrew {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub member: Address,
+    pub amount: i128,
+}
+
+// ---------- storage helpers ----------
+
+fn bump_instance(env: &Env) {
+    env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
+}
+
+fn bump(env: &Env, key: &Key) {
+    env.storage().persistent().extend_ttl(key, BUMP_THRESHOLD, BUMP_TO);
+}
+
+fn load_circle(env: &Env, id: u32) -> Circle {
+    let key = Key::Circle(id);
+    let c: Circle = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(env, Error::CircleNotFound));
+    bump(env, &key);
+    c
+}
+
+fn save_circle(env: &Env, c: &Circle) {
+    let key = Key::Circle(c.id);
+    env.storage().persistent().set(&key, c);
+    bump(env, &key);
+}
+
+fn load_round(env: &Env, id: u32, idx: u32) -> Round {
+    let key = Key::Round(id, idx);
+    let r: Round = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotActive));
+    bump(env, &key);
+    r
+}
+
+fn save_round(env: &Env, id: u32, r: &Round) {
+    let key = Key::Round(id, r.index);
+    env.storage().persistent().set(&key, r);
+    bump(env, &key);
+}
+
+fn load_member(env: &Env, id: u32, who: &Address) -> Member {
+    let key = Key::Member(id, who.clone());
+    let m: Member = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember));
+    bump(env, &key);
+    m
+}
+
+fn save_member(env: &Env, id: u32, m: &Member) {
+    let key = Key::Member(id, m.address.clone());
+    env.storage().persistent().set(&key, m);
+    bump(env, &key);
+}
+
+fn add_member_circle(env: &Env, who: &Address, id: u32) {
+    let key = Key::MemberCircles(who.clone());
+    let mut list: Vec<u32> = env.storage().persistent().get(&key).unwrap_or(Vec::new(env));
+    if !list.contains(id) {
+        list.push_back(id);
+    }
+    env.storage().persistent().set(&key, &list);
+    bump(env, &key);
+}
+
+fn remove_member_circle(env: &Env, who: &Address, id: u32) {
+    let key = Key::MemberCircles(who.clone());
+    let list: Vec<u32> = env.storage().persistent().get(&key).unwrap_or(Vec::new(env));
+    let mut out = Vec::new(env);
+    for x in list.iter() {
+        if x != id {
+            out.push_back(x);
+        }
+    }
+    env.storage().persistent().set(&key, &out);
+    bump(env, &key);
+}
+
+fn add(env: &Env, a: i128, b: i128) -> i128 {
+    a.checked_add(b).unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
+}
+
+fn sub(env: &Env, a: i128, b: i128) -> i128 {
+    a.checked_sub(b).unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
+}
+
+fn new_round(env: &Env, c: &Circle, idx: u32, now: u64) -> Round {
+    let mut states = Vec::new(env);
+    for _ in 0..c.members.len() {
+        states.push_back(PayState::Unpaid);
+    }
+    Round {
+        index: idx,
+        recipient: c.members.get(idx).unwrap(),
+        states,
+        started_at: now,
+        deadline: now
+            .checked_add(c.period_secs)
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow)),
+        paid_out: false,
+        pot: 0,
+        shortfall: 0,
+    }
+}
+
+fn position_of(env: &Env, c: &Circle, who: &Address) -> u32 {
+    c.members
+        .first_index_of(who)
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember))
+}
+
+fn do_join(env: &Env, mut c: Circle, member: Address) {
+    let circle_id = c.id;
+    if c.status != Status::Open {
+        panic_with_error!(env, Error::NotOpen);
+    }
+    if c.members.contains(&member) {
+        panic_with_error!(env, Error::AlreadyMember);
+    }
+    if c.members.len() >= c.max_members {
+        panic_with_error!(env, Error::CircleFull);
+    }
+    if c.deposit > 0 {
+        token::Client::new(env, &c.token).transfer(
+            &member,
+            &env.current_contract_address(),
+            &c.deposit,
+        );
+    }
+    let position = c.members.len();
+    c.members.push_back(member.clone());
+    save_circle(env, &c);
+    save_member(
+        env,
+        circle_id,
+        &Member {
+            address: member.clone(),
+            position,
+            deposit_left: c.deposit,
+            received: false,
+            missed: 0,
+            paid_count: 0,
+        },
+    );
+    add_member_circle(env, &member, circle_id);
+    Joined { circle_id, member, position, deposit: c.deposit }.publish(env);
+}
+
+#[contract]
+pub struct AjoContract;
+
+#[contractimpl]
+impl AjoContract {
+    /// Create a circle. The creator joins it in the same call (their deposit is
+    /// taken now) and is first in the payout order.
+    pub fn create_circle(
+        env: Env,
+        creator: Address,
+        name: String,
+        token: Address,
+        amount: i128,
+        period_secs: u64,
+        max_members: u32,
+        deposit: i128,
+    ) -> u32 {
+        creator.require_auth();
+        bump_instance(&env);
+        if amount <= 0 || deposit < 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        if period_secs < MIN_PERIOD_SECS || period_secs > MAX_PERIOD_SECS {
+            panic_with_error!(&env, Error::InvalidPeriod);
+        }
+        if max_members < MIN_MEMBERS || max_members > MAX_MEMBERS {
+            panic_with_error!(&env, Error::InvalidMemberCount);
+        }
+        if name.len() > MAX_NAME_LEN {
+            panic_with_error!(&env, Error::NameTooLong);
+        }
+        // the pot must fit in i128
+        amount
+            .checked_mul(max_members as i128)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
+
+        let id: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(1);
+        env.storage().instance().set(&Key::NextId, &(id + 1));
+
+        let c = Circle {
+            id,
+            name,
+            creator: creator.clone(),
+            token,
+            amount,
+            period_secs,
+            max_members,
+            deposit,
+            members: Vec::new(&env),
+            status: Status::Open,
+            round: 0,
+            round_start: 0,
+            created_at: env.ledger().timestamp(),
+            total_paid_out: 0,
+            total_shortfall: 0,
+        };
+        save_circle(&env, &c);
+        CircleCreated { circle_id: id, creator: creator.clone(), amount, max_members }.publish(&env);
+        // the creator is always member #1 and receives the first pot
+        do_join(&env, c, creator);
+        id
+    }
+
+    /// Join an open circle. Takes the security deposit.
+    pub fn join(env: Env, circle_id: u32, member: Address) {
+        member.require_auth();
+        bump_instance(&env);
+        let c = load_circle(&env, circle_id);
+        do_join(&env, c, member);
+    }
+
+    /// Leave a circle that has not started yet. The deposit is refunded.
+    pub fn leave(env: Env, circle_id: u32, member: Address) {
+        member.require_auth();
+        bump_instance(&env);
+        let mut c = load_circle(&env, circle_id);
+        if c.status != Status::Open {
+            panic_with_error!(&env, Error::NotOpen);
+        }
+        if member == c.creator {
+            panic_with_error!(&env, Error::CreatorCannotLeave);
+        }
+        let idx = position_of(&env, &c, &member);
+        let m = load_member(&env, circle_id, &member);
+        c.members.remove(idx);
+        // re-number the positions of everyone after the leaver
+        for i in idx..c.members.len() {
+            let a = c.members.get(i).unwrap();
+            let mut mm = load_member(&env, circle_id, &a);
+            mm.position = i;
+            save_member(&env, circle_id, &mm);
+        }
+        save_circle(&env, &c);
+        env.storage().persistent().remove(&Key::Member(circle_id, member.clone()));
+        remove_member_circle(&env, &member, circle_id);
+        if m.deposit_left > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &member,
+                &m.deposit_left,
+            );
+        }
+        Left { circle_id, member }.publish(&env);
+    }
+
+    /// Start the circle. Creator only, needs at least 2 members.
+    /// Payout order is the join order.
+    pub fn start(env: Env, circle_id: u32) {
+        bump_instance(&env);
+        let mut c = load_circle(&env, circle_id);
+        c.creator.require_auth();
+        if c.status != Status::Open {
+            panic_with_error!(&env, Error::NotOpen);
+        }
+        if c.members.len() < MIN_MEMBERS {
+            panic_with_error!(&env, Error::NotEnoughMembers);
+        }
+        let now = env.ledger().timestamp();
+        c.status = Status::Active;
+        c.round = 0;
+        c.round_start = now;
+        let r = new_round(&env, &c, 0, now);
+        save_round(&env, circle_id, &r);
+        save_circle(&env, &c);
+        Started { circle_id, members: c.members.len(), first_deadline: r.deadline }.publish(&env);
+    }
+
+    /// Pay this round's contribution.
+    pub fn contribute(env: Env, circle_id: u32, member: Address) {
+        member.require_auth();
+        bump_instance(&env);
+        let c = load_circle(&env, circle_id);
+        if c.status != Status::Active {
+            panic_with_error!(&env, Error::NotActive);
+        }
+        let idx = position_of(&env, &c, &member);
+        let mut r = load_round(&env, circle_id, c.round);
+        if r.states.get(idx).unwrap() != PayState::Unpaid {
+            panic_with_error!(&env, Error::AlreadyPaid);
+        }
+        token::Client::new(&env, &c.token).transfer(
+            &member,
+            &env.current_contract_address(),
+            &c.amount,
+        );
+        r.states.set(idx, PayState::Paid);
+        r.pot = add(&env, r.pot, c.amount);
+        save_round(&env, circle_id, &r);
+        let mut m = load_member(&env, circle_id, &member);
+        m.paid_count += 1;
+        save_member(&env, circle_id, &m);
+        Contributed { circle_id, member, round: c.round, amount: c.amount }.publish(&env);
+    }
+
+    /// Pay this round's pot to its recipient. Anyone can call it once everyone
+    /// has paid, or once the round's deadline has passed. Unpaid members are
+    /// charged from their deposit. Returns the amount paid out.
+    pub fn payout(env: Env, circle_id: u32) -> i128 {
+        bump_instance(&env);
+        let mut c = load_circle(&env, circle_id);
+        if c.status != Status::Active {
+            panic_with_error!(&env, Error::NotActive);
+        }
+        let mut r = load_round(&env, circle_id, c.round);
+        if r.paid_out {
+            // defensive: rounds advance on payout, so this should be unreachable
+            panic_with_error!(&env, Error::PayoutNotDue);
+        }
+        let now = env.ledger().timestamp();
+        let all_paid = r.states.iter().all(|s| s == PayState::Paid);
+        if !all_paid && now < r.deadline {
+            panic_with_error!(&env, Error::PayoutNotDue);
+        }
+
+        // charge missing members from their deposits
+        for i in 0..c.members.len() {
+            if r.states.get(i).unwrap() != PayState::Unpaid {
+                continue;
+            }
+            let who = c.members.get(i).unwrap();
+            let mut m = load_member(&env, circle_id, &who);
+            let covered = if m.deposit_left >= c.amount { c.amount } else { m.deposit_left };
+            let short = sub(&env, c.amount, covered);
+            m.deposit_left = sub(&env, m.deposit_left, covered);
+            m.missed += 1;
+            save_member(&env, circle_id, &m);
+            r.pot = add(&env, r.pot, covered);
+            r.shortfall = add(&env, r.shortfall, short);
+            r.states.set(i, if short == 0 { PayState::Covered } else { PayState::Short });
+            Missed { circle_id, member: who, round: c.round, covered, shortfall: short }
+                .publish(&env);
+        }
+
+        let recipient = r.recipient.clone();
+        if r.pot > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &recipient,
+                &r.pot,
+            );
+        }
+        r.paid_out = true;
+        save_round(&env, circle_id, &r);
+
+        let mut rm = load_member(&env, circle_id, &recipient);
+        rm.received = true;
+        save_member(&env, circle_id, &rm);
+
+        c.total_paid_out = add(&env, c.total_paid_out, r.pot);
+        c.total_shortfall = add(&env, c.total_shortfall, r.shortfall);
+        PaidOut {
+            circle_id,
+            recipient,
+            round: c.round,
+            pot: r.pot,
+            shortfall: r.shortfall,
+        }
+        .publish(&env);
+
+        let next = c.round + 1;
+        if next >= c.members.len() {
+            c.status = Status::Completed;
+            c.round = next;
+            save_circle(&env, &c);
+            Completed { circle_id }.publish(&env);
+        } else {
+            c.round = next;
+            c.round_start = now;
+            let nr = new_round(&env, &c, next, now);
+            save_round(&env, circle_id, &nr);
+            save_circle(&env, &c);
+        }
+        r.pot
+    }
+
+    /// Take back what is left of the deposit once the circle is completed.
+    pub fn withdraw_deposit(env: Env, circle_id: u32, member: Address) -> i128 {
+        member.require_auth();
+        bump_instance(&env);
+        let c = load_circle(&env, circle_id);
+        if c.status != Status::Completed {
+            panic_with_error!(&env, Error::NotCompleted);
+        }
+        let mut m = load_member(&env, circle_id, &member);
+        if m.deposit_left <= 0 {
+            panic_with_error!(&env, Error::NothingToWithdraw);
+        }
+        let amount = m.deposit_left;
+        m.deposit_left = 0;
+        save_member(&env, circle_id, &m);
+        token::Client::new(&env, &c.token).transfer(
+            &env.current_contract_address(),
+            &member,
+            &amount,
+        );
+        Withdrew { circle_id, member, amount }.publish(&env);
+        amount
+    }
+
+    // ---------- reads ----------
+
+    pub fn get_circle(env: Env, circle_id: u32) -> Circle {
+        bump_instance(&env);
+        load_circle(&env, circle_id)
+    }
+
+    /// Status of one round. Use `round = circle.round` for the current one.
+    pub fn get_round(env: Env, circle_id: u32, round: u32) -> Round {
+        bump_instance(&env);
+        load_round(&env, circle_id, round)
+    }
+
+    /// Current round, or None when the circle is Open or Completed.
+    pub fn get_round_status(env: Env, circle_id: u32) -> Option<Round> {
+        bump_instance(&env);
+        let c = load_circle(&env, circle_id);
+        if c.status != Status::Active {
+            return None;
+        }
+        Some(load_round(&env, circle_id, c.round))
+    }
+
+    pub fn get_member(env: Env, circle_id: u32, member: Address) -> Member {
+        bump_instance(&env);
+        load_member(&env, circle_id, &member)
+    }
+
+    pub fn get_members(env: Env, circle_id: u32) -> Vec<Member> {
+        bump_instance(&env);
+        let c = load_circle(&env, circle_id);
+        let mut out = Vec::new(&env);
+        for a in c.members.iter() {
+            out.push_back(load_member(&env, circle_id, &a));
+        }
+        out
+    }
+
+    /// Newest first. `start` counts back from the newest id; pass 0 for the newest.
+    pub fn list_circles(env: Env, start: u32, limit: u32) -> Vec<Circle> {
+        bump_instance(&env);
+        let next: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(1);
+        let mut out = Vec::new(&env);
+        let newest = next.saturating_sub(1);
+        let mut id = newest.saturating_sub(start);
+        let lim = if limit > 50 { 50 } else { limit };
+        while id >= 1 && out.len() < lim {
+            if let Some(c) = env.storage().persistent().get::<_, Circle>(&Key::Circle(id)) {
+                out.push_back(c);
+            }
+            id -= 1;
+        }
+        out
+    }
+
+    pub fn circles_of(env: Env, member: Address) -> Vec<u32> {
+        bump_instance(&env);
+        env.storage()
+            .persistent()
+            .get(&Key::MemberCircles(member))
+            .unwrap_or(Vec::new(&env))
+    }
+
+    pub fn circle_count(env: Env) -> u32 {
+        let next: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(1);
+        next - 1
+    }
+}
+
+#[cfg(test)]
+mod test;

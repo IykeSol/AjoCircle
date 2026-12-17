@@ -1,0 +1,102 @@
+// Seeds a demo circle on testnet THROUGH the app's fee-sponsoring relay, so it is
+// also an end-to-end test of /api/relay. Run the app first (npm run dev), then:
+//   npm run seed              (uses http://localhost:3000)
+//   APP_URL=https://your-app.vercel.app npm run seed
+//
+// It makes 3 throwaway testnet keys (funded by Friendbot so their accounts exist),
+// gets them tUSDC from the faucet, creates a 5-minute circle, has everyone join,
+// starts it and pays round 1. No XLM is spent by these keys: the sponsor pays.
+
+import {
+  Account,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  TransactionBuilder,
+  authorizeEntry,
+  inspectAuthEntry,
+  nativeToScVal,
+  rpc,
+  scValToNative,
+  Address,
+} from "@stellar/stellar-sdk";
+import { readFileSync, existsSync } from "node:fs";
+
+const APP = process.env.APP_URL || "http://localhost:3000";
+const PASS = "Test SDF Network ; September 2015";
+const RPC = "https://soroban-testnet.stellar.org";
+const ids = existsSync("contracts.testnet.json") ? JSON.parse(readFileSync("contracts.testnet.json", "utf8")) : {};
+const AJO = process.env.NEXT_PUBLIC_AJO_CONTRACT_ID || ids.ajo;
+const TUSDC = process.env.NEXT_PUBLIC_TUSDC_CONTRACT_ID || ids.tusdc;
+const SPONSOR = process.env.NEXT_PUBLIC_SPONSOR_ADDRESS || ids.sponsor;
+const server = new rpc.Server(RPC);
+
+const u32 = (n) => nativeToScVal(n, { type: "u32" });
+const addr = (s) => new Address(s).toScVal();
+
+async function call(kp, contract, method, args) {
+  const tx = new TransactionBuilder(new Account(SPONSOR, "0"), { fee: BASE_FEE, networkPassphrase: PASS })
+    .addOperation(new Contract(contract).call(method, ...args))
+    .setTimeout(120)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(`${method}: ${sim.error}`);
+  const auth = [];
+  for (const e of sim.result.auth ?? []) {
+    const who = inspectAuthEntry(e).address;
+    if (who !== kp.publicKey()) throw new Error(`${method} needs auth from ${who}`);
+    auth.push(await authorizeEntry(e, kp, sim.latestLedger + 120, PASS));
+  }
+  const res = await fetch(`${APP}/api/relay`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ func: tx.operations[0].func.toXDR("base64"), auth: auth.map((a) => a.toXDR("base64")) }),
+  });
+  const body = await res.json();
+  if (!body.success) throw new Error(`${method}: ${body.message || body.error}`);
+  return body.data.hash;
+}
+
+async function friendbot(pk) {
+  const r = await fetch(`https://friendbot.stellar.org/?addr=${pk}`);
+  if (!r.ok && r.status !== 400) throw new Error(`friendbot ${r.status}`);
+}
+
+const names = ["Ngozi", "Ibrahim", "Ama"];
+const people = names.map(() => Keypair.random());
+console.log("Funding demo accounts with Friendbot…");
+await Promise.all(people.map((p) => friendbot(p.publicKey())));
+
+for (const [i, p] of people.entries()) {
+  const h = await call(p, TUSDC, "faucet", [addr(p.publicKey())]);
+  console.log(`faucet  ${names[i].padEnd(8)} ${h}`);
+}
+
+const [creator, ...rest] = people;
+const unit = 10_000_000n;
+const createHash = await call(creator, AJO, "create_circle", [
+  addr(creator.publicKey()),
+  nativeToScVal("Demo: Ariaria Market Ajo", { type: "string" }),
+  addr(TUSDC),
+  nativeToScVal(20n * unit, { type: "i128" }),
+  nativeToScVal(300n, { type: "u64" }),
+  u32(4),
+  nativeToScVal(20n * unit, { type: "i128" }),
+]);
+let id;
+for (let i = 0; i < 15 && id === undefined; i++) {
+  const t = await server.getTransaction(createHash);
+  if (t.status === "SUCCESS") id = Number(scValToNative(t.returnValue));
+  else await new Promise((r) => setTimeout(r, 1000));
+}
+console.log(`create  circle #${id} ${createHash}`);
+
+for (const [i, p] of rest.entries()) {
+  console.log(`join    ${names[i + 1].padEnd(8)} ${await call(p, AJO, "join", [u32(id), addr(p.publicKey())])}`);
+}
+console.log(`start   ${await call(creator, AJO, "start", [u32(id)])}`);
+for (const [i, p] of people.entries()) {
+  console.log(`pay     ${names[i].padEnd(8)} ${await call(p, AJO, "contribute", [u32(id), addr(p.publicKey())])}`);
+}
+console.log(`payout  round 1 ${await call(creator, AJO, "payout", [u32(id)])}`);
+console.log(`\nDemo circle: ${APP}/c/${id}`);

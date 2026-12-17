@@ -1,0 +1,309 @@
+#![cfg(test)]
+extern crate std;
+
+use super::*;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    token::{StellarAssetClient, TokenClient},
+    Address, Env, String,
+};
+
+macro_rules! assert_err {
+    ($e:expr, $err:expr) => {{
+        let r = $e;
+        let got = std::format!("{:?}", r);
+        let want = std::format!("Error(Contract, #{})", $err as u32);
+        assert!(got.contains(&want) && !got.starts_with("Ok(Ok("), "expected {} got {}", want, got);
+    }};
+}
+
+const UNIT: i128 = 10_000_000;
+const AMOUNT: i128 = 20 * UNIT;
+const DEPOSIT: i128 = 20 * UNIT;
+const WEEK: u64 = 7 * 24 * 60 * 60;
+
+struct Setup {
+    env: Env,
+    ajo: AjoContractClient<'static>,
+    token: TokenClient<'static>,
+    minter: StellarAssetClient<'static>,
+    token_id: Address,
+    contract: Address,
+}
+
+fn setup() -> Setup {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1_000_000);
+    let admin = Address::generate(&env);
+    let token_id = env.register_stellar_asset_contract_v2(admin).address();
+    let contract = env.register(AjoContract, ());
+    let ajo = AjoContractClient::new(&env, &contract);
+    let token = TokenClient::new(&env, &token_id);
+    let minter = StellarAssetClient::new(&env, &token_id);
+    Setup { env, ajo, token, minter, token_id, contract }
+}
+
+fn funded(s: &Setup) -> Address {
+    let a = Address::generate(&s.env);
+    s.minter.mint(&a, &(1_000 * UNIT));
+    a
+}
+
+/// Creates a circle with `n` members already joined. Returns (id, members).
+fn circle_with(s: &Setup, n: u32, max: u32, deposit: i128) -> (u32, std::vec::Vec<Address>) {
+    let creator = funded(s);
+    let id = s.ajo.create_circle(
+        &creator,
+        &String::from_str(&s.env, "Mama Nkechi's circle"),
+        &s.token_id,
+        &AMOUNT,
+        &WEEK,
+        &max,
+        &deposit,
+    );
+    let mut members = std::vec![creator];
+    for _ in 1..n {
+        let m = funded(s);
+        s.ajo.join(&id, &m);
+        members.push(m);
+    }
+    (id, members)
+}
+
+#[test]
+fn happy_path_all_rounds() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 4, 4, DEPOSIT);
+    let start_bal = 1_000 * UNIT - DEPOSIT;
+    for m in &members {
+        assert_eq!(s.token.balance(m), start_bal);
+    }
+    s.ajo.start(&id);
+    assert_eq!(s.ajo.get_circle(&id).status, Status::Active);
+
+    for round in 0..4u32 {
+        for m in &members {
+            s.ajo.contribute(&id, m);
+        }
+        let r = s.ajo.get_round(&id, &round);
+        assert_eq!(r.pot, AMOUNT * 4);
+        assert_eq!(r.recipient, members[round as usize]);
+        let paid = s.ajo.payout(&id);
+        assert_eq!(paid, AMOUNT * 4);
+        assert!(s.ajo.get_member(&id, &members[round as usize]).received);
+    }
+    let c = s.ajo.get_circle(&id);
+    assert_eq!(c.status, Status::Completed);
+    assert_eq!(c.total_paid_out, AMOUNT * 16);
+    assert_eq!(c.total_shortfall, 0);
+    assert!(s.ajo.get_round_status(&id).is_none());
+
+    // everyone paid 4x and received 4x once: net zero, deposit still held
+    for m in &members {
+        assert_eq!(s.token.balance(m), start_bal);
+        assert_eq!(s.ajo.withdraw_deposit(&id, m), DEPOSIT);
+        assert_eq!(s.token.balance(m), 1_000 * UNIT);
+    }
+    assert_eq!(s.token.balance(&s.contract), 0);
+    assert_eq!(s.ajo.circles_of(&members[1]).len(), 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #12)")]
+fn double_contribution_rejected() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, 0);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &members[0]);
+    s.ajo.contribute(&id, &members[0]);
+}
+
+#[test]
+fn double_payout_rejected() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 3, 3, DEPOSIT);
+    s.ajo.start(&id);
+    for m in &members {
+        s.ajo.contribute(&id, m);
+    }
+    s.ajo.payout(&id);
+    // next round has nobody paid and is not past its deadline
+    let res = s.ajo.try_payout(&id);
+    assert_err!(res, Error::PayoutNotDue);
+    // round 0 recipient received exactly once
+    assert_eq!(s.token.balance(&members[0]), 1_000 * UNIT - DEPOSIT - AMOUNT + AMOUNT * 3);
+}
+
+#[test]
+fn double_payout_on_final_round_rejected() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, 0);
+    s.ajo.start(&id);
+    for _ in 0..2 {
+        for m in &members {
+            s.ajo.contribute(&id, m);
+        }
+        s.ajo.payout(&id);
+    }
+    assert_err!(s.ajo.try_payout(&id), Error::NotActive);
+}
+
+#[test]
+fn non_member_rejected() {
+    let s = setup();
+    let (id, _members) = circle_with(&s, 2, 3, 0);
+    s.ajo.start(&id);
+    let stranger = funded(&s);
+    assert_err!(s.ajo.try_contribute(&id, &stranger), Error::NotMember);
+    assert_err!(s.ajo.try_get_member(&id, &stranger), Error::NotMember);
+}
+
+#[test]
+fn join_after_start_rejected() {
+    let s = setup();
+    let (id, _members) = circle_with(&s, 2, 4, 0);
+    s.ajo.start(&id);
+    let late = funded(&s);
+    assert_err!(s.ajo.try_join(&id, &late), Error::NotOpen);
+}
+
+#[test]
+fn join_full_and_duplicate_rejected() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, 0);
+    let extra = funded(&s);
+    assert_err!(s.ajo.try_join(&id, &extra), Error::CircleFull);
+    let (id2, members2) = circle_with(&s, 2, 3, 0);
+    assert_err!(s.ajo.try_join(&id2, &members2[1]), Error::AlreadyMember);
+    let _ = members;
+}
+
+#[test]
+fn start_needs_two_members() {
+    let s = setup();
+    let (id, _m) = circle_with(&s, 1, 3, 0);
+    assert_err!(s.ajo.try_start(&id), Error::NotEnoughMembers);
+}
+
+#[test]
+fn start_is_creator_only() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, 0);
+    // with real auth, only the creator's signature is accepted
+    s.env.set_auths(&[]);
+    let res = s.ajo.try_start(&id);
+    assert!(res.is_err());
+    s.env.mock_all_auths();
+    s.ajo.start(&id);
+    let auths = s.env.auths();
+    assert_eq!(auths[0].0, members[0]);
+}
+
+#[test]
+fn missed_payment_covered_by_deposit() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 3, 3, DEPOSIT);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &members[0]);
+    s.ajo.contribute(&id, &members[1]);
+    // members[2] misses. Period ends.
+    s.env.ledger().set_timestamp(1_000_000 + WEEK + 1);
+    let pot = s.ajo.payout(&id);
+    assert_eq!(pot, AMOUNT * 3);
+    let r = s.ajo.get_round(&id, &0);
+    assert_eq!(r.states.get(2).unwrap(), PayState::Covered);
+    assert_eq!(r.shortfall, 0);
+    let m = s.ajo.get_member(&id, &members[2]);
+    assert_eq!(m.deposit_left, 0);
+    assert_eq!(m.missed, 1);
+}
+
+#[test]
+fn deposit_too_small_pays_short_and_records_it() {
+    let s = setup();
+    let small = 5 * UNIT;
+    let (id, members) = circle_with(&s, 3, 3, small);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &members[0]);
+    s.ajo.contribute(&id, &members[1]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    let pot = s.ajo.payout(&id);
+    assert_eq!(pot, AMOUNT * 2 + small);
+    let r = s.ajo.get_round(&id, &0);
+    assert_eq!(r.states.get(2).unwrap(), PayState::Short);
+    assert_eq!(r.shortfall, AMOUNT - small);
+    assert_eq!(s.ajo.get_circle(&id).total_shortfall, AMOUNT - small);
+    assert_eq!(s.ajo.get_member(&id, &members[2]).deposit_left, 0);
+    // the circle keeps going
+    assert_eq!(s.ajo.get_circle(&id).round, 1);
+}
+
+#[test]
+fn payout_before_deadline_without_full_payment_rejected() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 3, 3, DEPOSIT);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &members[0]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK - 1);
+    assert_err!(s.ajo.try_payout(&id), Error::PayoutNotDue);
+}
+
+#[test]
+fn deposits_withdrawn_correctly_at_end() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 2, 2, DEPOSIT);
+    assert_err!(s.ajo.try_withdraw_deposit(&id, &members[0]), Error::NotCompleted);
+    s.ajo.start(&id);
+    // round 0: member 1 misses, deposit covers it
+    s.ajo.contribute(&id, &members[0]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    s.ajo.payout(&id);
+    // round 1: both pay
+    s.ajo.contribute(&id, &members[0]);
+    s.ajo.contribute(&id, &members[1]);
+    s.ajo.payout(&id);
+    assert_eq!(s.ajo.get_circle(&id).status, Status::Completed);
+
+    assert_eq!(s.ajo.withdraw_deposit(&id, &members[0]), DEPOSIT);
+    assert_err!(s.ajo.try_withdraw_deposit(&id, &members[0]), Error::NothingToWithdraw);
+    assert_err!(s.ajo.try_withdraw_deposit(&id, &members[1]), Error::NothingToWithdraw);
+    assert_eq!(s.token.balance(&s.contract), 0);
+}
+
+#[test]
+fn leave_before_start_refunds_and_reorders() {
+    let s = setup();
+    let (id, members) = circle_with(&s, 3, 4, DEPOSIT);
+    s.ajo.leave(&id, &members[1]);
+    assert_eq!(s.token.balance(&members[1]), 1_000 * UNIT);
+    let c = s.ajo.get_circle(&id);
+    assert_eq!(c.members.len(), 2);
+    assert_eq!(s.ajo.get_member(&id, &members[2]).position, 1);
+    assert_eq!(s.ajo.circles_of(&members[1]).len(), 0);
+    assert_err!(s.ajo.try_leave(&id, &members[0]), Error::CreatorCannotLeave);
+}
+
+#[test]
+fn invalid_params_rejected() {
+    let s = setup();
+    let c = funded(&s);
+    let n = String::from_str(&s.env, "x");
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &0, &WEEK, &3, &0), Error::InvalidAmount);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &10, &3, &0), Error::InvalidPeriod);
+    assert_err!(s.ajo.try_create_circle(&c, &n, &s.token_id, &AMOUNT, &WEEK, &13, &0), Error::InvalidMemberCount);
+}
+
+#[test]
+fn list_circles_newest_first() {
+    let s = setup();
+    circle_with(&s, 1, 2, 0);
+    circle_with(&s, 1, 2, 0);
+    circle_with(&s, 1, 2, 0);
+    let all = s.ajo.list_circles(&0, &10);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all.get(0).unwrap().id, 3);
+    assert_eq!(s.ajo.list_circles(&1, &1).get(0).unwrap().id, 2);
+    assert_eq!(s.ajo.circle_count(), 3);
+}
+

@@ -1,0 +1,327 @@
+"use client";
+// Talks to the Ajo and tUSDC contracts through Stellar's public testnet RPC.
+// Reads are simulations. Writes are simulated here, the user signs only their own
+// authorization entry, and /api/relay pays the fee and submits.
+
+import {
+  Account,
+  Address,
+  BASE_FEE,
+  Contract,
+  Operation,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc,
+  scValToNative,
+  inspectAuthEntry,
+  xdr,
+} from "@stellar/stellar-sdk";
+import { AJO_ID, NETWORK_PASSPHRASE, RPC_URL, SPONSOR_PUBLIC, TUSDC_ID } from "./config";
+
+export const server = new rpc.Server(RPC_URL);
+
+export enum Status {
+  Open = 0,
+  Active = 1,
+  Completed = 2,
+}
+export enum PayState {
+  Unpaid = 0,
+  Paid = 1,
+  Covered = 2,
+  Short = 3,
+}
+
+export type Circle = {
+  id: number;
+  name: string;
+  creator: string;
+  token: string;
+  amount: bigint;
+  period_secs: bigint;
+  max_members: number;
+  deposit: bigint;
+  members: string[];
+  status: Status;
+  round: number;
+  round_start: bigint;
+  created_at: bigint;
+  total_paid_out: bigint;
+  total_shortfall: bigint;
+};
+
+export type Round = {
+  index: number;
+  recipient: string;
+  states: PayState[];
+  started_at: bigint;
+  deadline: bigint;
+  paid_out: boolean;
+  pot: bigint;
+  shortfall: bigint;
+};
+
+export type Member = {
+  address: string;
+  position: number;
+  deposit_left: bigint;
+  received: boolean;
+  missed: number;
+  paid_count: number;
+};
+
+export type Signer = {
+  kind: "passkey" | "freighter";
+  address: string;
+  /** Sign one Soroban authorization entry for `address`. */
+  signAuth: (entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number) => Promise<xdr.SorobanAuthorizationEntry>;
+};
+
+const ERRORS: Record<number, string> = {
+  1: "That amount is not valid.",
+  2: "That period is not allowed.",
+  3: "A circle needs between 2 and 12 people.",
+  4: "We could not find that circle.",
+  5: "This circle has already started, so it cannot take new members.",
+  6: "This circle is full.",
+  7: "You are already in this circle.",
+  8: "Only the person who created the circle can do that.",
+  9: "You need at least 2 people to start.",
+  10: "This circle is not running right now.",
+  11: "You are not a member of this circle.",
+  12: "You have already paid for this round.",
+  13: "Not yet. The pot is paid when everyone has paid or the round time runs out.",
+  14: "Deposits come back once the last round is paid out.",
+  15: "There is no deposit left to take back.",
+  16: "Those numbers are too large.",
+  17: "That name is too long. Keep it under 48 letters.",
+  18: "The creator cannot leave their own circle.",
+};
+const TOKEN_ERRORS: Record<number, string> = {
+  1: "Amounts cannot be negative.",
+  2: "Not enough tUSDC. Tap “Get test tUSDC” first.",
+  3: "Not allowed to spend that much.",
+  4: "You just got test tUSDC. Try the tap again in 5 minutes.",
+};
+
+export class FriendlyError extends Error {}
+
+export function friendly(raw: unknown, contract: "ajo" | "token" = "ajo"): FriendlyError {
+  const msg = raw instanceof Error ? raw.message : String(raw);
+  const m = msg.match(/Error\(Contract, #(\d+)\)/);
+  if (m) {
+    const code = Number(m[1]);
+    // token errors bubble up through the Ajo contract too
+    if (/balance|transfer|InsufficientBalance/i.test(msg) && code === 2 && contract === "ajo") {
+      return new FriendlyError(TOKEN_ERRORS[2]);
+    }
+    const table = contract === "token" ? TOKEN_ERRORS : ERRORS;
+    if (table[code]) return new FriendlyError(table[code]);
+  }
+  if (/NotAllowedError|cancel|denied|reject/i.test(msg)) return new FriendlyError("You cancelled the request.");
+  return new FriendlyError(msg.length > 220 ? msg.slice(0, 220) + "…" : msg);
+}
+
+function buildTx(contractId: string, method: string, args: xdr.ScVal[]) {
+  // sequence is irrelevant: the relay rebuilds with the sponsor's live sequence
+  const source = new Account(SPONSOR_PUBLIC, "0");
+  return new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(120)
+    .build();
+}
+
+async function simulate(contractId: string, method: string, args: xdr.ScVal[]) {
+  const tx = buildTx(contractId, method, args);
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  return { tx, sim: sim as rpc.Api.SimulateTransactionSuccessResponse };
+}
+
+async function read<T>(contractId: string, method: string, args: xdr.ScVal[] = []): Promise<T> {
+  const { sim } = await simulate(contractId, method, args);
+  return scValToNative(sim.result!.retval) as T;
+}
+
+// ---------- arg helpers ----------
+export const a = {
+  addr: (s: string) => new Address(s).toScVal(),
+  u32: (n: number) => nativeToScVal(n, { type: "u32" }),
+  u64: (n: number | bigint) => nativeToScVal(BigInt(n), { type: "u64" }),
+  i128: (n: bigint) => nativeToScVal(n, { type: "i128" }),
+  str: (s: string) => nativeToScVal(s, { type: "string" }),
+};
+
+function normCircle(c: Circle): Circle {
+  return { ...c, id: Number(c.id), round: Number(c.round), max_members: Number(c.max_members), status: Number(c.status) };
+}
+function normRound(r: Round): Round {
+  return { ...r, index: Number(r.index), states: r.states.map(Number) };
+}
+
+// ---------- reads ----------
+export const ajo = {
+  getCircle: async (id: number) => normCircle(await read<Circle>(AJO_ID, "get_circle", [a.u32(id)])),
+  getRound: async (id: number, round: number) => normRound(await read<Round>(AJO_ID, "get_round", [a.u32(id), a.u32(round)])),
+  getRoundStatus: async (id: number) => {
+    const r = await read<Round | null>(AJO_ID, "get_round_status", [a.u32(id)]);
+    return r ? normRound(r) : null;
+  },
+  getMembers: async (id: number) =>
+    (await read<Member[]>(AJO_ID, "get_members", [a.u32(id)])).map((m) => ({
+      ...m,
+      position: Number(m.position),
+      missed: Number(m.missed),
+      paid_count: Number(m.paid_count),
+    })),
+  listCircles: async (start = 0, limit = 20) =>
+    (await read<Circle[]>(AJO_ID, "list_circles", [a.u32(start), a.u32(limit)])).map(normCircle),
+  circlesOf: async (who: string) => (await read<number[]>(AJO_ID, "circles_of", [a.addr(who)])).map(Number),
+  balance: async (who: string) => BigInt(await read<bigint>(TUSDC_ID, "balance", [a.addr(who)])),
+};
+
+// ---------- writes ----------
+export type TxResult = { hash: string };
+
+export async function invoke(
+  signer: Signer | null,
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+  onStep?: (s: "simulating" | "signing" | "sending") => void,
+): Promise<TxResult> {
+  const kind = contractId === TUSDC_ID ? "token" : "ajo";
+  onStep?.("simulating");
+  let tx, sim;
+  try {
+    ({ tx, sim } = await simulate(contractId, method, args));
+  } catch (e) {
+    throw friendly(e, kind);
+  }
+  const op = tx.operations[0] as Operation.InvokeHostFunction;
+  const entries = sim.result?.auth ?? [];
+  const validUntil = sim.latestLedger + 120; // about 10 minutes
+
+  const signed: xdr.SorobanAuthorizationEntry[] = [];
+  for (const entry of entries) {
+    const info = inspectAuthEntry(entry);
+    if (!info.address) {
+      throw new FriendlyError("This action needs a signature we cannot ask for.");
+    }
+    const who = info.address;
+    if (!signer || who !== signer.address) {
+      throw new FriendlyError(signer ? "This action needs someone else's signature." : "Sign in first.");
+    }
+    onStep?.("signing");
+    try {
+      signed.push(await signer.signAuth(entry, validUntil));
+    } catch (e) {
+      throw friendly(e, kind);
+    }
+  }
+
+  onStep?.("sending");
+  const res = await fetch("/api/relay", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      func: op.func.toXDR("base64"),
+      auth: signed.map((e) => e.toXDR("base64")),
+    }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.success) {
+    throw friendly(body?.message || body?.error || `Relay error ${res.status}`, kind);
+  }
+  return { hash: body.data.hash };
+}
+
+export const actions = {
+  faucet: (signer: Signer | null, to: string, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(signer, TUSDC_ID, "faucet", [a.addr(to)], onStep),
+  create: (
+    s: Signer,
+    p: { name: string; amount: bigint; periodSecs: number; maxMembers: number; deposit: bigint },
+    onStep?: Parameters<typeof invoke>[4],
+  ) =>
+    invoke(
+      s,
+      AJO_ID,
+      "create_circle",
+      [a.addr(s.address), a.str(p.name), a.addr(TUSDC_ID), a.i128(p.amount), a.u64(p.periodSecs), a.u32(p.maxMembers), a.i128(p.deposit)],
+      onStep,
+    ),
+  join: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "join", [a.u32(id), a.addr(s.address)], onStep),
+  leave: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "leave", [a.u32(id), a.addr(s.address)], onStep),
+  start: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) => invoke(s, AJO_ID, "start", [a.u32(id)], onStep),
+  contribute: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "contribute", [a.u32(id), a.addr(s.address)], onStep),
+  payout: (s: Signer | null, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "payout", [a.u32(id)], onStep),
+  withdraw: (s: Signer, id: number, onStep?: Parameters<typeof invoke>[4]) =>
+    invoke(s, AJO_ID, "withdraw_deposit", [a.u32(id), a.addr(s.address)], onStep),
+};
+
+/** Find the id of the circle just created, from the transaction's return value. */
+export async function createdCircleId(hash: string): Promise<number | null> {
+  for (let i = 0; i < 10; i++) {
+    const t = await server.getTransaction(hash);
+    if (t.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      return t.returnValue ? Number(scValToNative(t.returnValue)) : null;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return null;
+}
+
+// ---------- history (contract events) ----------
+export type HistoryItem = {
+  kind: string;
+  hash: string;
+  at: string;
+  ledger: number;
+  member?: string;
+  data: Record<string, unknown>;
+};
+
+export async function circleHistory(id: number, createdAt?: bigint): Promise<HistoryItem[]> {
+  // start at the oldest ledger the RPC still keeps (about 7 days on public testnet)
+  const health = (await server.getHealth()) as { oldestLedger?: number; latestLedger?: number };
+  const latest = health.latestLedger ?? (await server.getLatestLedger()).sequence;
+  const oldest = health.oldestLedger ? health.oldestLedger + 10 : latest - 100_000;
+  // ledgers close about every 5s: jump close to the circle's creation instead of scanning a week
+  const guess = createdAt ? latest - Math.ceil((Date.now() / 1000 - Number(createdAt)) / 5) - 200 : 0;
+  const startLedger = Math.max(oldest, guess, 1);
+  const idTopic = a.u32(id).toXDR("base64");
+  const items: HistoryItem[] = [];
+  let cursor: string | undefined;
+  // the RPC scans a limited ledger range per call, so keep paging by cursor
+  for (let page = 0; page < 40; page++) {
+    const req = {
+      filters: [{ type: "contract" as const, contractIds: [AJO_ID], topics: [["*", idTopic, "**"]] }],
+      limit: 200,
+    };
+    const res = cursor
+      ? await server.getEvents({ ...req, cursor })
+      : await server.getEvents({ ...req, startLedger });
+    for (const e of res.events) {
+      const topics = e.topic.map((t) => scValToNative(t));
+      const raw = scValToNative(e.value);
+      items.push({
+        kind: String(topics[0]),
+        hash: e.txHash,
+        at: e.ledgerClosedAt,
+        ledger: e.ledger,
+        member: topics[2] ? String(topics[2]) : undefined,
+        data: raw && typeof raw === "object" ? (raw as Record<string, unknown>) : { value: raw },
+      });
+    }
+    if (!res.cursor || res.cursor === cursor) break;
+    cursor = res.cursor;
+    const lastLedger = res.events.length ? res.events[res.events.length - 1].ledger : Number(BigInt(res.cursor.split("-")[0]) >> 32n);
+    if (res.events.length < 200 && lastLedger >= res.latestLedger - 1) break;
+  }
+  return items.reverse();
+}

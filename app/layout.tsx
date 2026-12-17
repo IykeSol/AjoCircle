@@ -1,0 +1,46 @@
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Mono, Schibsted_Grotesk, Young_Serif } from "next/font/google";
+import "./globals.css";
+import { WalletProvider } from "@/lib/wallet";
+import { SignInProvider } from "@/components/SignIn";
+import { Header } from "@/components/Header";
+import { AJO_ID, EXPLORER, TUSDC_ID } from "@/lib/config";
+
+const display = Young_Serif({ weight: "400", subsets: ["latin"], variable: "--font-young-serif", display: "swap" });
+const sans = Schibsted_Grotesk({ subsets: ["latin"], variable: "--font-schibsted", display: "swap" });
+const mono = IBM_Plex_Mono({ weight: ["400", "500"], subsets: ["latin"], variable: "--font-plex-mono", display: "swap" });
+
+export const metadata: Metadata = {
+  title: "AjoCircle: Ajo that keeps its own books",
+  description:
+    "A rotating savings circle (Ajo, Esusu) where the rules live in a public program on Stellar. Sign up with a passkey, pay in each round, take the pot on your turn.",
+};
+
+export const viewport: Viewport = { themeColor: "#161f48", width: "device-width", initialScale: 1 };
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
+      <body className="min-h-dvh antialiased">
+        <WalletProvider>
+          <SignInProvider>
+            <Header />
+            <main>{children}</main>
+            <footer className="mt-24 border-t border-line">
+              <div className="mx-auto grid max-w-[1120px] gap-3 px-5 py-8 text-sm text-ink-soft sm:grid-cols-[1fr_auto]">
+                <p>
+                  AjoCircle runs on Stellar <strong className="font-medium text-ink">testnet</strong>. tUSDC is a test token with no value. Built for Stellar Hacks: Full Orbit.
+                </p>
+                <p className="font-mono text-cap">
+                  <a className="underline decoration-dashed underline-offset-4" href={`${EXPLORER}/contract/${AJO_ID}`} target="_blank" rel="noreferrer">Ajo contract</a>
+                  {"  ·  "}
+                  <a className="underline decoration-dashed underline-offset-4" href={`${EXPLORER}/contract/${TUSDC_ID}`} target="_blank" rel="noreferrer">tUSDC</a>
+                </p>
+              </div>
+            </footer>
+          </SignInProvider>
+        </WalletProvider>
+      </body>
+    </html>
+  );
+}

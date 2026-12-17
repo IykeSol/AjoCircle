@@ -1,0 +1,10 @@
+test_snapshots/
+node_modules/
+.next/
+target/
+.env.local
+.env*.local
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+.stellar/

@@ -1,0 +1,419 @@
+"use client";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { actions, ajo, circleHistory, PayState, Status, type Circle, type HistoryItem, type Member, type Round } from "@/lib/ajo";
+import { countdown, initials, money, naira, periodLabel, short } from "@/lib/format";
+import { useWallet } from "@/lib/wallet";
+import { useSignIn } from "@/components/SignIn";
+import { useTx } from "@/components/useTx";
+import { PotRing } from "@/components/PotRing";
+import { STATUS_CLS, STATUS_WORD } from "@/components/RecentCircles";
+import { AddrLink, Button, Card, Notice, Skeleton, Stamp, TxLink } from "@/components/ui";
+
+type Data = { circle: Circle; members: Member[]; rounds: Round[] };
+
+export default function CirclePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: idStr } = use(params);
+  const id = Number(idStr);
+  const isNew = useSearchParams().get("new") === "1";
+  const w = useWallet();
+  const { ensureSigner } = useSignIn();
+  const tx = useTx();
+  const [data, setData] = useState<Data | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [hist, setHist] = useState<HistoryItem[] | null>(null);
+  const [bal, setBal] = useState<bigint | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const createdRef = useRef<bigint | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    try {
+      const circle = await ajo.getCircle(id);
+      const members = await ajo.getMembers(id);
+      const lastRound = circle.status === Status.Open ? -1 : Math.min(circle.round, circle.members.length - 1);
+      const rounds = await Promise.all(Array.from({ length: lastRound + 1 }, (_, i) => ajo.getRound(id, i)));
+      createdRef.current = circle.created_at;
+      setData({ circle, members, rounds });
+      setErr(null);
+    } catch (e) {
+      const m = String((e as Error)?.message || e);
+      setErr(/#4\)|CircleNotFound|MissingValue/.test(m) ? "notfound" : m);
+    }
+    circleHistory(id, createdRef.current).then(setHist).catch((e) => { console.error("history", e); setHist((h) => h ?? []); });
+  }, [id]);
+
+  useEffect(() => {
+    if (!Number.isFinite(id) || id < 1) return setErr("notfound");
+    load();
+    const t = setInterval(load, 12000);
+    return () => clearInterval(t);
+  }, [id, load]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!w.address) return setBal(null);
+    ajo.balance(w.address).then(setBal).catch(() => {});
+  }, [w.address, data]);
+
+  async function act(label: string, fn: (s: Awaited<ReturnType<typeof ensureSigner>>, onStep: Parameters<typeof actions.join>[2]) => Promise<{ hash: string }>) {
+    let s;
+    try {
+      s = await ensureSigner();
+    } catch {
+      return;
+    }
+    const r = await tx.run(label, (onStep) => fn(s, onStep));
+    if (r) {
+      window.dispatchEvent(new Event("ajo:refresh"));
+      await load();
+    }
+  }
+
+  if (err === "notfound")
+    return (
+      <Empty title={`There is no circle #${idStr}.`} body="Check the link with whoever sent it. Circle numbers are counted from 1." />
+    );
+  if (err && !data) return <Empty title="We could not reach the network." body={err} />;
+  if (!data) return <Loading />;
+
+  const { circle: c, members, rounds } = data;
+  const me = w.address;
+  const myIndex = me ? c.members.indexOf(me) : -1;
+  const meMember = myIndex >= 0 ? members[myIndex] : null;
+  const isCreator = me === c.creator;
+  const cur = c.status === Status.Active ? rounds[c.round] : null;
+  const deadlineMs = cur ? Number(cur.deadline) * 1000 : 0;
+  const msLeft = deadlineMs - now;
+  const allPaid = cur ? cur.states.every((s) => s === PayState.Paid) : false;
+  const canPayout = !!cur && (allPaid || msLeft <= 0);
+  const myState = cur && myIndex >= 0 ? cur.states[myIndex] : null;
+  const pot = c.amount * BigInt(c.status === Status.Open ? c.max_members : c.members.length || 1);
+  const shareUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
+  const needsFunds = bal !== null && ((c.status === Status.Open && myIndex < 0 && bal < c.deposit) || (myState === PayState.Unpaid && bal < c.amount));
+
+  return (
+    <div className="mx-auto max-w-[1120px] px-5 py-8 md:py-12">
+      {/* title */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="font-mono text-cap text-ink-soft">Circle #{c.id}</p>
+          <h1 className="mt-1 font-display text-h2 md:text-h1">{c.name || `Circle #${c.id}`}</h1>
+          <p className="mt-2 text-ink-soft">
+            <span className="font-mono text-ink">{money(c.amount)}</span> {periodLabel(Number(c.period_secs))} · {c.status === Status.Open ? `up to ${c.max_members}` : c.members.length} people · deposit {money(c.deposit)}
+          </p>
+        </div>
+        <span className={`rounded-full border px-3 py-1 font-mono text-cap ${STATUS_CLS[c.status]}`}>{STATUS_WORD[c.status]}</span>
+      </div>
+
+      {isNew && c.status === Status.Open && (
+        <div className="mt-6"><Notice tone="ok">Your circle is live. Send the invite link below to the people you trust.</Notice></div>
+      )}
+
+      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* left column */}
+        <div className="grid min-w-0 grid-cols-1 gap-8">
+          <Card className="grid grid-cols-1 gap-6 p-5 sm:p-6 xl:grid-cols-[300px_minmax(0,1fr)] xl:items-center">
+            <PotRing
+              members={c.members}
+              current={c.status === Status.Active ? c.round : null}
+              received={members.map((m) => m.received)}
+              me={me}
+              centre={money(c.status === Status.Active && cur ? (cur.pot > 0n ? cur.pot : pot) : pot).replace(" tUSDC", "")}
+              sub={c.status === Status.Active && cur ? `tUSDC in round ${c.round + 1}` : "tUSDC pot each round"}
+            />
+            <div>
+              {c.status === Status.Open && (
+                <>
+                  <p className="font-display text-h3">{c.members.length} of {c.max_members} have joined</p>
+                  <p className="mt-2 text-ink-soft">The order around the circle is the payout order. It is fixed when the creator starts the circle.</p>
+                </>
+              )}
+              {c.status === Status.Active && cur && (
+                <>
+                  <p className="text-sm text-ink-soft">Round {c.round + 1} of {c.members.length}. Collecting now:</p>
+                  <p className="mt-1 font-display text-h3">{cur.recipient === me ? "You" : `Seat ${c.round + 1}`}</p>
+                  {cur.recipient !== me && <p className="font-mono text-cap text-ink-soft">{short(cur.recipient, 6)}</p>}
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <Stat k="Paid so far" v={`${cur.states.filter((s) => s !== PayState.Unpaid).length} / ${c.members.length}`} />
+                    <Stat k={msLeft > 0 ? "Round ends in" : "Round ended"} v={msLeft > 0 ? countdown(msLeft) : "now"} accent={msLeft > 0 && msLeft < 3600_000} />
+                  </div>
+                  <p className="mt-3 text-cap text-ink-soft">{naira(pot)} per pot (estimate)</p>
+                </>
+              )}
+              {c.status === Status.Completed && (
+                <>
+                  <p className="font-display text-h3">All {c.members.length} rounds paid out.</p>
+                  <p className="mt-2 text-ink-soft">
+                    {money(c.total_paid_out)} moved through this circle.
+                    {c.total_shortfall > 0n ? ` ${money(c.total_shortfall)} was short because of missed payments.` : " Nobody was short."}
+                  </p>
+                </>
+              )}
+            </div>
+          </Card>
+
+          {/* the esusu card */}
+          <section aria-labelledby="card-h">
+            <h2 id="card-h" className="font-display text-h3">The card</h2>
+            <p className="mt-1 text-sm text-ink-soft">One row per person, one column per round. Stamps are written by the contract, not by a collector.</p>
+            <Card className="mt-4 overflow-x-auto p-4 sm:p-5">
+              {c.members.length === 0 ? (
+                <p className="text-ink-soft">Nobody yet.</p>
+              ) : (
+                <table className="w-full min-w-[420px] border-collapse">
+                  <thead>
+                    <tr className="font-mono text-[11px] text-ink-soft">
+                      <th className="pb-2 text-left font-normal">Seat</th>
+                      {c.members.map((_, i) => (
+                        <th key={i} className={`pb-2 font-normal ${c.status === Status.Active && i === c.round ? "text-palm" : ""}`}>R{i + 1}</th>
+                      ))}
+                      <th className="pb-2 text-right font-normal">Deposit left</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {members.map((m, r) => (
+                      <tr key={m.address} className={`border-t-[1.5px] border-dashed border-line ${m.address === me ? "bg-palm/5" : ""}`}>
+                        <td className="py-2.5 pr-3 text-sm">
+                          <span className="font-mono text-ink-soft">{r + 1}.</span> <AddrLink addr={m.address} me={m.address === me} />
+                          {m.address === c.creator && <span className="ml-1 text-cap text-ink-soft">(creator)</span>}
+                        </td>
+                        {c.members.map((_, col) => {
+                          const st = rounds[col]?.states[r] ?? PayState.Unpaid;
+                          const isRecipientCell = col === r;
+                          return (
+                            <td key={col} className="py-2 text-center">
+                              <span className={`inline-grid rounded-full ${isRecipientCell ? "outline-2 outline-offset-2 outline-dashed outline-palm/40" : ""}`} title={isRecipientCell ? "Collects this round" : undefined}>
+                                <Stamp state={st} tag={initials(m.address)} seed={r * 7 + col} size={34} />
+                              </span>
+                            </td>
+                          );
+                        })}
+                        <td className="py-2 text-right font-mono text-sm">
+                          {money(m.deposit_left).replace(" tUSDC", "")}
+                          {m.missed > 0 && <span className="block text-[11px] text-clay">missed {m.missed}</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <p className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t-[1.5px] border-dashed border-line pt-3 text-cap text-ink-soft">
+                <Legend cls="border-leaf" t="paid" />
+                <Legend cls="border-ochre" t="covered by deposit" />
+                <Legend cls="border-clay" t="missed, paid short" />
+                <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded-full outline-2 outline-dashed outline-palm/40" /> collects that round</span>
+              </p>
+            </Card>
+          </section>
+
+          {/* history */}
+          <section aria-labelledby="hist-h">
+            <h2 id="hist-h" className="font-display text-h3">Receipts</h2>
+            <p className="mt-1 text-sm text-ink-soft">Every action, with a link to the public explorer. Testnet keeps about a week of these.</p>
+            <div className="mt-4 border-t-[1.5px] border-dashed border-line">
+              {hist === null ? (
+                <div className="grid gap-2 py-4"><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
+              ) : hist.length === 0 ? (
+                <p className="py-4 text-ink-soft">No receipts in the last week.</p>
+              ) : (
+                hist.map((h, i) => <HistRow key={h.hash + i} h={h} me={me} />)
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* right column: actions */}
+        <aside className="grid min-w-0 content-start gap-4 lg:sticky lg:top-6">
+          <Card className="p-5">
+            <h2 className="font-display text-lead">What you can do</h2>
+            <div className="mt-4 grid gap-3">
+              {!me && (
+                <>
+                  <p className="text-sm text-ink-soft">Sign in with a passkey to join or pay. It takes a few seconds.</p>
+                  <Button onClick={() => ensureSigner().catch(() => {})}>Sign in</Button>
+                </>
+              )}
+
+              {me && c.status === Status.Open && myIndex < 0 && (
+                c.members.length >= c.max_members ? (
+                  <Notice tone="warn">This circle is full.</Notice>
+                ) : (
+                  <>
+                    <p className="text-sm">
+                      Joining puts down a <strong>{money(c.deposit)}</strong> deposit. You will be seat {c.members.length + 1} and collect in round {c.members.length + 1}.
+                    </p>
+                    <Button onClick={() => act("Joining", (s, o) => actions.join(s, id, o))} loading={tx.busy}>Join this circle</Button>
+                  </>
+                )
+              )}
+
+              {me && c.status === Status.Open && myIndex >= 0 && (
+                <>
+                  <p className="text-sm">You are seat <strong>{myIndex + 1}</strong>. {c.members.length < c.max_members ? `Waiting for ${c.max_members - c.members.length} more.` : "The circle is full."}</p>
+                  {isCreator ? (
+                    <Button onClick={() => act("Starting the circle", (s, o) => actions.start(s, id, o))} loading={tx.busy} disabled={c.members.length < 2}>
+                      Start now with {c.members.length} {c.members.length === 1 ? "person" : "people"}
+                    </Button>
+                  ) : (
+                    <Button tone="quiet" className="justify-self-start" onClick={() => act("Leaving", (s, o) => actions.leave(s, id, o))}>Leave and take my deposit back</Button>
+                  )}
+                  {isCreator && c.members.length < 2 && <p className="text-cap text-ink-soft">You need at least one more person to start.</p>}
+                </>
+              )}
+
+              {me && c.status === Status.Active && myIndex >= 0 && myState === PayState.Unpaid && (
+                <>
+                  <p className="text-sm">Your payment for round {c.round + 1} is due{msLeft > 0 ? ` in ${countdown(msLeft)}` : " now"}.</p>
+                  <Button tone="palm" onClick={() => act("Paying in", (s, o) => actions.contribute(s, id, o))} loading={tx.busy}>Pay {money(c.amount)}</Button>
+                </>
+              )}
+              {me && c.status === Status.Active && myIndex >= 0 && myState !== null && myState !== PayState.Unpaid && (
+                <div className="flex items-center gap-3">
+                  <Stamp state={myState} tag="" size={40} animate />
+                  <p className="text-sm">You have paid for round {c.round + 1}. Nothing to do until the next round.</p>
+                </div>
+              )}
+
+              {c.status === Status.Active && cur && (
+                <div className="border-t-[1.5px] border-dashed border-line pt-3">
+                  {canPayout ? (
+                    <>
+                      <p className="text-sm">{allPaid ? "Everyone has paid." : "The round is over. Missing payments come from deposits."} Anyone can release the pot.</p>
+                      <Button className="mt-2 w-full" tone="secondary" onClick={() => act("Releasing the pot", (s, o) => actions.payout(s, id, o))} loading={tx.busy}>
+                        Pay the pot to {cur.recipient === me ? "me" : `seat ${c.round + 1}`}
+                      </Button>
+                    </>
+                  ) : (
+                    <p className="text-sm text-ink-soft">The pot is released when everyone has paid or the round ends.</p>
+                  )}
+                </div>
+              )}
+
+              {me && c.status === Status.Completed && meMember && (
+                meMember.deposit_left > 0n ? (
+                  <Button onClick={() => act("Taking back your deposit", (s, o) => actions.withdraw(s, id, o))} loading={tx.busy}>Take back {money(meMember.deposit_left)}</Button>
+                ) : (
+                  <p className="text-sm text-ink-soft">Your deposit has been settled. Thanks for saving together.</p>
+                )
+              )}
+
+              {tx.view}
+            </div>
+          </Card>
+
+          {me && (
+            <Card className="p-5">
+              <p className="flex items-baseline justify-between text-sm">
+                <span className="text-ink-soft">Your test balance</span>
+                <span className="font-mono">{bal === null ? "…" : money(bal)}</span>
+              </p>
+              {needsFunds && <p className="mt-2 text-sm text-clay">Not enough tUSDC for this. Grab some free test money.</p>}
+              <Button tone="quiet" className="mt-2" onClick={() => act("Getting 500 test tUSDC", (s, o) => actions.faucet(s, s.address, o))}>Get test tUSDC</Button>
+            </Card>
+          )}
+
+          {c.status === Status.Open && (
+            <Card className="p-5">
+              <h2 className="font-display text-lead">Invite people</h2>
+              <p className="mt-1 text-sm text-ink-soft">Anyone with this link can join until the circle is full or started.</p>
+              <ShareBox url={shareUrl} name={c.name} amount={money(c.amount)} period={periodLabel(Number(c.period_secs))} />
+            </Card>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Stat({ k, v, accent }: { k: string; v: string; accent?: boolean }) {
+  return (
+    <div className="rounded-ctl border border-line bg-paper px-3 py-2">
+      <p className="text-cap text-ink-soft">{k}</p>
+      <p className={`font-mono text-lead ${accent ? "text-palm" : ""}`}>{v}</p>
+    </div>
+  );
+}
+
+function Legend({ cls, t }: { cls: string; t: string }) {
+  return <span className="inline-flex items-center gap-1.5"><span className={`size-3 rounded-full border-2 ${cls}`} /> {t}</span>;
+}
+
+const KIND_WORDS: Record<string, string> = {
+  created: "Circle created",
+  joined: "Joined",
+  left: "Left",
+  started: "Circle started",
+  paid: "Paid in",
+  missed: "Missed, deposit used",
+  payout: "Pot paid out",
+  completed: "Circle finished",
+  withdrew: "Deposit returned",
+};
+
+function HistRow({ h, me }: { h: HistoryItem; me: string | null }) {
+  const who = h.member || (h.data.recipient as string) || (h.data.creator as string);
+  const amt = (h.data.pot ?? h.data.amount ?? h.data.deposit ?? h.data.covered) as bigint | undefined;
+  const round = h.data.round as number | undefined;
+  return (
+    <div className="ledger-rule grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 py-3 sm:grid-cols-[140px_1fr_auto_auto]">
+      <span className="hidden font-mono text-cap text-ink-soft sm:block">{new Date(h.at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+      <span className="text-sm">
+        <span className={`font-medium ${h.kind === "missed" ? "text-ochre" : h.kind === "payout" ? "text-leaf" : ""}`}>{KIND_WORDS[h.kind] ?? h.kind}</span>
+        {round !== undefined && <span className="text-ink-soft"> · round {Number(round) + 1}</span>}
+        {who && <span className="text-ink-soft"> · {who === me ? "you" : short(String(who))}</span>}
+      </span>
+      <span className="text-right font-mono text-sm">{amt !== undefined && BigInt(amt) > 0n ? money(amt) : ""}</span>
+      <span className="col-span-2 sm:col-span-1"><TxLink hash={h.hash} /></span>
+    </div>
+  );
+}
+
+function ShareBox({ url, name, amount, period }: { url: string; name: string; amount: string; period: string }) {
+  const [copied, setCopied] = useState(false);
+  const text = `Join my Ajo "${name}" on AjoCircle: ${amount} ${period}. ${url}`;
+  return (
+    <div className="mt-3 grid gap-2">
+      <div className="flex items-center gap-2 rounded-ctl border-[1.5px] border-dashed border-line bg-paper px-3 py-2">
+        <span className="flex-1 truncate font-mono text-sm">{url}</span>
+        <button
+          className="rounded-ctl bg-indigo px-3 py-1.5 text-sm text-card hover:bg-indigo-deep"
+          onClick={async () => {
+            await navigator.clipboard.writeText(url).catch(() => {});
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <a className="text-sm text-indigo underline underline-offset-4" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">Send on WhatsApp</a>
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="mx-auto grid max-w-[1120px] gap-6 px-5 py-12">
+      <Skeleton className="h-10 w-2/3" />
+      <Skeleton className="h-5 w-1/2" />
+      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+        <Skeleton className="h-80" />
+        <Skeleton className="h-60" />
+      </div>
+    </div>
+  );
+}
+
+function Empty({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="mx-auto max-w-[640px] px-5 py-20">
+      <h1 className="font-display text-h2">{title}</h1>
+      <p className="mt-3 break-words text-ink-soft">{body}</p>
+      <a href="/" className="mt-6 inline-block text-indigo underline underline-offset-4">Back to the start</a>
+    </div>
+  );
+}
