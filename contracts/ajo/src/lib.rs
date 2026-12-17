@@ -832,27 +832,89 @@ impl AjoContract {
         if r.states.get(ridx).unwrap() == PayState::Unpaid {
             let token = token::Client::new(&env, &c.token);
             let me = env.current_contract_address();
-            if r.pot > 0 {
-                vault_out(&env, &mut c, r.pot);
-            }
+            let mut payers: Vec<Address> = Vec::new(&env);
             for i in 0..c.members.len() {
+                if r.states.get(i).unwrap() == PayState::Paid {
+                    payers.push_back(c.members.get(i).unwrap());
+                }
+            }
+            // Everyone who did not pay is charged from their deposit, as in any round.
+            // (If nobody paid there is nobody to compensate, so deposits are left alone.)
+            let mut charged: Vec<(Address, i128)> = Vec::new(&env);
+            let mut penalty: i128 = 0;
+            for i in 0..c.members.len() {
+                if r.states.get(i).unwrap() != PayState::Unpaid {
+                    continue;
+                }
                 let who = c.members.get(i).unwrap();
-                match r.states.get(i).unwrap() {
-                    PayState::Paid => {
-                        token.transfer(&me, &who, &c.amount);
-                        Refunded { circle_id, member: who, round: c.round, amount: c.amount }.publish(&env);
+                let mut m = load_member(&env, circle_id, &who);
+                let take = if payers.is_empty() {
+                    0
+                } else if m.deposit_left < c.amount {
+                    m.deposit_left
+                } else {
+                    c.amount
+                };
+                m.deposit_left -= take;
+                m.missed += 1;
+                save_member(&env, circle_id, &m);
+                let mut pp = load_passport(&env, &who);
+                pp.missed += 1;
+                save_passport(&env, &pp);
+                r.states.set(i, PayState::Missed);
+                penalty = add(&env, penalty, take);
+                if take > 0 {
+                    charged.push_back((who.clone(), take));
+                }
+                Missed { circle_id, member: who, round: c.round, covered: take, shortfall: 0 }.publish(&env);
+            }
+            let total = add(&env, r.pot, penalty);
+            if total > 0 {
+                vault_out(&env, &mut c, total);
+            }
+            // payers get their own money back
+            for who in payers.iter() {
+                token.transfer(&me, &who, &c.amount);
+                Refunded { circle_id, member: who, round: c.round, amount: c.amount }.publish(&env);
+            }
+            // charged deposits first clear what those members still owe from earlier
+            // rounds, then are shared equally between the people who paid
+            let mut bonus: i128 = 0;
+            for (who, take) in charged.iter() {
+                let mut dm = load_member(&env, circle_id, &who);
+                let mut rest = take;
+                let pay = if dm.debt < rest { dm.debt } else { rest };
+                dm.debt -= pay;
+                save_member(&env, circle_id, &dm);
+                rest -= pay;
+                let mut left = pay;
+                for a in c.members.iter() {
+                    if left == 0 {
+                        break;
                     }
-                    PayState::Unpaid => {
-                        let mut m = load_member(&env, circle_id, &who);
-                        m.missed += 1;
-                        save_member(&env, circle_id, &m);
-                        let mut pp = load_passport(&env, &who);
-                        pp.missed += 1;
-                        save_passport(&env, &pp);
-                        r.states.set(i, PayState::Missed);
-                        Missed { circle_id, member: who, round: c.round, covered: 0, shortfall: 0 }.publish(&env);
+                    let mut cm = load_member(&env, circle_id, &a);
+                    if cm.credit > 0 {
+                        let x = if cm.credit < left { cm.credit } else { left };
+                        cm.credit -= x;
+                        left -= x;
+                        save_member(&env, circle_id, &cm);
+                        token.transfer(&me, &a, &x);
+                        Repaid { circle_id, from: who.clone(), to: a.clone(), amount: x }.publish(&env);
                     }
-                    _ => {}
+                }
+                bonus = add(&env, bonus, rest + left);
+            }
+            if bonus > 0 {
+                let n = payers.len() as i128;
+                let share = bonus / n;
+                let mut extra = bonus - share * n;
+                for who in payers.iter() {
+                    let x = share + extra;
+                    extra = 0;
+                    if x > 0 {
+                        token.transfer(&me, &who, &x);
+                        Refunded { circle_id, member: who, round: c.round, amount: x }.publish(&env);
+                    }
                 }
             }
             let recipient = r.recipient.clone();
@@ -862,7 +924,7 @@ impl AjoContract {
             r.forfeited = true;
             r.paid_out = true;
             save_round(&env, circle_id, &r);
-            Forfeited { circle_id, recipient, round: c.round, refunded: r.pot }.publish(&env);
+            Forfeited { circle_id, recipient, round: c.round, refunded: total }.publish(&env);
         } else {
             // charge missing members from their deposits
             for i in 0..c.members.len() {

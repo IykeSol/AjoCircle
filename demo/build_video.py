@@ -40,16 +40,18 @@ SCENES = {
     2: ("Ajo, without the collector", ["landing", "features"]),
     3: ("Sign up with a fingerprint", ["signup"]),
     4: ("Your dashboard", ["dashboard"]),
-    5: ("Start a circle in plain words", ["create"]),
-    6: ("Invite people you trust", ["circle-open", "members-trust"]),
+    5: ("Start a circle, let it earn", ["create", "create-earn"]),
+    6: ("Real names, real records", ["members"]),
     7: ("Pay in with one tap", ["round1", "paid-stamp"]),
-    8: ("Pay for someone", ["payfor-panel"]),
-    9: ("Swap turns", ["after-swap-ring", "receipts"]),
-    10: ("A miss is covered by the deposit", ["round-over", "missed-covered"]),
-    11: ("Receipts anyone can check", ["receipts"]),
-    12: ("The Savings Passport", ["passport"]),
-    13: ("slide-tech", []),
-    14: ("slide-close", []),
+    8: ("Pay for someone", ["payfor"]),
+    9: ("Swap turns", ["swap-receipts"]),
+    10: ("A miss is covered by the deposit", ["missed-covered"]),
+    11: ("Reminders on WhatsApp and SMS", ["reminders"]),
+    12: ("Skip your turn, lose the pot", ["forfeit-card", "forfeit-receipts"]),
+    13: ("Receipts anyone can check", ["receipts"]),
+    14: ("The Savings Passport", ["passport"]),
+    15: ("slide-tech", []),
+    16: ("slide-close", []),
 }
 
 
@@ -133,7 +135,7 @@ def phone_scene(shot, title, caption, idx):
     # brand
     ring_mark(d, tx + 18, H - 110, 16, ink=INDIGO)
     d.text((tx + 48, H - 130), "Turnpot", font=DISPLAY(34), fill=INDIGO)
-    d.text((tx + 210, H - 122), "Stellar testnet · tUSDC is a test token", font=MONO(20), fill=SOFT)
+    d.text((tx + 210, H - 122), "Stellar testnet · test USDC, no value", font=MONO(20), fill=SOFT)
     return img
 
 
@@ -157,16 +159,16 @@ def slide(kind, caption):
     else:
         d.text((180, 140), "Under the hood", font=DISPLAY(96), fill=CARD)
         rows = [
-            ("Soroban contract", "Circles, deposits, payouts, swaps, Savings Passport. 22 tests pass."),
+            ("Soroban contract", "Deposits, payouts, swaps, forfeits, Savings Passport. 32 tests pass."),
             ("Passkey smart accounts", "OpenZeppelin accounts via smart-account-kit. WebAuthn checked on-chain."),
-            ("Sponsored fees", "Vercel function pays fees. Allow-listed: it only signs for Turnpot."),
-            ("No backend, no database", "Every screen reads the contract through public Stellar RPC."),
+            ("Earn while you wait", "Waiting money supplied to Blend's lending pool; interest split equally."),
+            ("Sponsored fees, no backend", "A Vercel function pays fees and only signs for Turnpot. No database."),
         ]
-        y = 330
+        y = 310
         for k, v in rows:
             d.text((186, y), k, font=SANS(44), fill=(255, 190, 160))
             d.text((186, y + 58), v, font=SANS(34), fill=(220, 222, 238))
-            y += 150
+            y += 160
     return img
 
 

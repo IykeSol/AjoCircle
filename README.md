@@ -14,9 +14,9 @@ Members sign up with a **passkey** (fingerprint or face unlock). No seed phrase,
 
 | What | ID |
 |---|---|
-| Ajo circle contract | [`CAUJOUVTI335HWHA27T5YKP2NIAWGPMDLFNHLR7RFDOP44WLNEEJPHAI`](https://stellar.expert/explorer/testnet/contract/CAUJOUVTI335HWHA27T5YKP2NIAWGPMDLFNHLR7RFDOP44WLNEEJPHAI) |
+| Ajo circle contract | [`CCNVGZA6OLKRAQBELE7BF7VY7ERLNLQSQN7SHBFPS4DNPYIQ7FR26XOS`](https://stellar.expert/explorer/testnet/contract/CCNVGZA6OLKRAQBELE7BF7VY7ERLNLQSQN7SHBFPS4DNPYIQ7FR26XOS) |
 | Test USDC (Blend testnet USDC, used by all circles) | [`CAQCFVLO…RCJU`](https://stellar.expert/explorer/testnet/contract/CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU) |
-| tUSDC (our first test token, kept for older circles) | [`CAK7RHFDFWFPGWZHKGNFQPVEYWYZ46VHGUITTQ5ZL7SCSGIUWWQ4GY2D`](https://stellar.expert/explorer/testnet/contract/CAK7RHFDFWFPGWZHKGNFQPVEYWYZ46VHGUITTQ5ZL7SCSGIUWWQ4GY2D) |
+| tUSDC (our first test token, kept for older circles) | [`CAEZZHMKHKFUJ3HZLMZRGRHEGBX2AYFWD6BTJ6XFIBARMDPMCL4D26PN`](https://stellar.expert/explorer/testnet/contract/CAEZZHMKHKFUJ3HZLMZRGRHEGBX2AYFWD6BTJ6XFIBARMDPMCL4D26PN) |
 | Fee sponsor account | [`GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ`](https://stellar.expert/explorer/testnet/account/GDNZFIZXBKDAWVLNFDG6NYNJOLE54T5ABNNYTARNYZMFBDIJUJDN23QQ) |
 
 **Earn while you wait, against Blend's real testnet pool** (`npm run yield:e2e`, run on an earlier contract version with the same vault code):
@@ -113,7 +113,7 @@ Events: `created`, `joined`, `left`, `started`, `paid`, `paidfor`, `missed`, `pa
 
 **Defaulting never pays.** Two rules work together:
 
-1. *Skip your own turn and you lose the pot.* If the person collecting has not paid in their own round when it ends, they get nothing: everyone who paid that round gets their money straight back, and nobody's deposit is touched. Example: 2 people, 200 a round, 70 deposit. Round 1: Bola pays and collects; Ade misses, so his 70 deposit goes to Bola (270). Round 2 is Ade's turn but Ade does not pay: Bola's 200 goes back to Bola and Ade gets nothing. Ade ends down his 70 deposit, Bola up 70 (`your_case_2_people_200_share_70_deposit_person_2_never_pays`, and on testnet with `node scripts/fairness-e2e.mjs`).
+1. *Skip your own turn and you lose the pot and your deposit.* If the person collecting has not paid in their own round when it ends, they get nothing. Everyone who paid gets their money back, and the skipper's deposit (up to one payment) first clears anything they still owe from earlier rounds, then is shared equally between the people who paid. So the skipper never takes a deposit back like the honest members do. Example: 2 people, 200 a round, 70 deposit. Round 1: both pay, Bola collects 400. Round 2 is Ade's turn but Ade does not pay: Bola gets his 200 back plus Ade's 70 deposit, Ade gets nothing and has no deposit left. Bola ends +270, Ade -270 (proven on testnet with `node scripts/fairness-e2e.mjs`; every case is printed by `cargo test ledger -- --nocapture`).
 2. *Miss someone else's round and you repay it from your own pot.* An unpaid share the deposit cannot cover becomes a debt on the member who missed and a credit for the member whose pot was short. If the defaulter catches up and pays on their own turn, the debt comes out of their pot and goes straight to the people they shorted (`defaulter_does_not_profit_deposit_70_share_200`, `recovery_repays_several_people_in_order`).
 
 The one case no contract can recover: someone who collects early and then stops paying has no future pot to take from. Their deposit covers what it can; the rest stays on their public Savings Passport and as "owes" on the circle page. The app defaults the deposit to one full payment and warns when it is smaller.
@@ -125,7 +125,7 @@ Every function that moves money uses `require_auth`. Arithmetic is checked. Stor
 ## Status
 
 **Works, verified on testnet**
-- Contract with 30 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
+- Contract with 31 tests (all pass) plus 2 token tests, including passport history, pay-for-someone, swaps in future rounds (with stamps moving with the person), cancel, and: full happy path over all rounds, double contribution, double payout, non-member, join after start, full and duplicate joins, creator-only start, missed payment covered by deposit, deposit too small (short pot), early payout rejected, deposit withdrawal, leave and refund.
 - One money everywhere: test USDC (the asset Blend lends), 100 free at sign-up and on tap from `/api/usdc`, with an automatically refilled stock. The earlier tUSDC token (public `faucet`) is still deployed for circles made before the switch.
 - Fee-sponsoring relay: full circle lifecycle run through it by `npm run seed`.
 - Swaps and pay-for-someone run on testnet by `npm run seed`.
@@ -179,7 +179,7 @@ Environment variables (`.env.example`):
 Other commands:
 
 ```bash
-npm run test:contracts          # cargo test: all 32 contract tests
+npm run test:contracts          # cargo test: all 33 contract tests
 bash scripts/deploy.sh          # build + deploy both contracts to testnet, writes .env.local
 npm run seed                    # with the app running: demo circle through the relay
 node scripts/passkey-e2e.mjs    # with the app running: passkey account + signed call

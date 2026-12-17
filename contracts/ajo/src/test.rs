@@ -697,11 +697,12 @@ fn collector_who_skips_own_round_forfeits_and_payers_are_refunded() {
     let r = s.ajo.get_round(&id, &0);
     assert!(r.forfeited);
     assert_eq!(r.states.get(0).unwrap(), PayState::Missed);
-    // payers got their 200 back, nobody's deposit was touched, the collector got nothing
-    assert_eq!(s.token.balance(&m[1]), start - 200 * UNIT);
-    assert_eq!(s.token.balance(&m[2]), start - 200 * UNIT);
+    // payers got their 200 back plus half of the skipper's 200 deposit each;
+    // the collector got nothing and lost the deposit
+    assert_eq!(s.token.balance(&m[1]), start - 200 * UNIT + 100 * UNIT);
+    assert_eq!(s.token.balance(&m[2]), start - 200 * UNIT + 100 * UNIT);
     assert_eq!(s.token.balance(&m[0]), start - 200 * UNIT);
-    assert_eq!(s.ajo.get_member(&id, &m[0]).deposit_left, 200 * UNIT);
+    assert_eq!(s.ajo.get_member(&id, &m[0]).deposit_left, 0);
     assert_eq!(s.ajo.get_passport(&m[0]).missed, 1);
     assert_eq!(s.ajo.get_circle(&id).round, 1);
 }
@@ -747,4 +748,65 @@ fn names_show_on_passport() {
     assert_eq!(s.ajo.get_passport(&kofi).name, String::from_str(&s.env, "Uncle Kofi"));
     assert_err!(s.ajo.try_set_name(&kofi, &String::from_str(&s.env, "a name that is far too long for anyone")), Error::NameTooLong);
     assert_eq!(s.ajo.get_passport(&funded(&s)).name, String::from_str(&s.env, ""));
+}
+
+// ---------- money tables: run with `cargo test ledger -- --nocapture` ----------
+
+/// Plays a circle where `skips[round]` lists the seats that do NOT pay in that round.
+/// Returns, per seat: (net change in wallet, deposit taken back at the end).
+fn play(n: u32, amount: i128, deposit: i128, skips: &[&[usize]]) -> std::vec::Vec<(i128, i128)> {
+    let s = setup();
+    let start = 1_000 * UNIT;
+    let (id, m) = custom_circle(&s, n, amount, deposit);
+    s.ajo.start(&id);
+    let mut t = 1_000_000u64;
+    for round in 0..n as usize {
+        for (seat, who) in m.iter().enumerate() {
+            if !skips[round].contains(&seat) {
+                s.ajo.contribute(&id, who);
+            }
+        }
+        if !skips[round].is_empty() {
+            t += WEEK + 1;
+            s.env.ledger().set_timestamp(t);
+        }
+        s.ajo.payout(&id);
+    }
+    let mut out = std::vec::Vec::new();
+    for who in &m {
+        let back = s.ajo.try_withdraw_deposit(&id, who).ok().and_then(|r| r.ok()).unwrap_or(0);
+        out.push((s.token.balance(who) - start, back));
+    }
+    assert_eq!(s.token.balance(&s.contract), 0, "contract kept money");
+    out
+}
+
+fn show(title: &str, names: &[&str], rows: &[(i128, i128)]) {
+    std::println!("\n{}", title);
+    for (i, (net, back)) in rows.iter().enumerate() {
+        std::println!("  {:<6} net {:>8.2}   deposit back {:>7.2}", names[i], *net as f64 / 1e7, *back as f64 / 1e7);
+    }
+}
+
+#[test]
+fn ledger_scenarios() {
+    let u = UNIT;
+    let two = ["Bola", "Ade"];
+    show("S1: Ade pays round 1, skips his OWN turn (round 2)", &two, &play(2, 200 * u, 70 * u, &[&[], &[1]]));
+    show("S2: Ade skips round 1 AND his own turn", &two, &play(2, 200 * u, 70 * u, &[&[1], &[1]]));
+    show("S3: Ade skips round 1, pays his own turn", &two, &play(2, 200 * u, 70 * u, &[&[1], &[]]));
+    let three = ["Bola", "Ade", "Chidi"];
+    show("S4: 3 people, Ade skips only his own turn", &three, &play(3, 200 * u, 200 * u, &[&[], &[1], &[]]));
+    show("S5: 3 people, Chidi skips every round", &three, &play(3, 200 * u, 200 * u, &[&[2], &[2], &[2]]));
+
+    // the rules, checked: whoever skips their own turn gets no deposit back and ends behind
+    let s1 = play(2, 200 * u, 70 * u, &[&[], &[1]]);
+    assert_eq!(s1[1].1, 0);
+    assert!(s1[1].0 < 0 && s1[0].0 > 0);
+    let s4 = play(3, 200 * u, 200 * u, &[&[], &[1], &[]]);
+    assert_eq!(s4[1].1, 0);
+    assert!(s4[1].0 < 0 && s4[0].0 > 0 && s4[2].0 > 0);
+    // catching up on your own turn makes everyone even
+    let s3 = play(2, 200 * u, 70 * u, &[&[1], &[]]);
+    assert_eq!((s3[0].0, s3[1].0), (0, 0));
 }

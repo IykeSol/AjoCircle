@@ -1,7 +1,7 @@
 // Testnet check that defaulting never pays.
 // 2 people, 20 USDC a round, 7 USDC deposit (the 200 / 70 case scaled down).
-// Round 1: Bola pays and collects, Ade misses. Round 2 is Ade's turn but Ade does not pay:
-// Ade gets nothing and Bola's round-2 money goes back to Bola. Run the app first, then: node scripts/fairness-e2e.mjs
+// Round 1: both pay, Bola collects. Round 2 is Ade's turn but Ade does not pay:
+// Ade gets nothing, Bola's round-2 money goes back to Bola, and Ade's deposit goes to Bola too. Run the app first, then: node scripts/fairness-e2e.mjs
 import { Account, Address, Asset, BASE_FEE, Contract, Horizon, Keypair, Networks, Operation, TransactionBuilder, authorizeEntry, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { readFileSync } from "node:fs";
 
@@ -52,18 +52,24 @@ for (let i = 0; i < 15 && !id; i++) { const t = await server.getTransaction(h); 
 console.log("circle", id);
 await call(ade, "join", [u32(id), addr(ade.publicKey()), nativeToScVal("Ade", { type: "string" })]);
 await call(bola, "start", [u32(id)]);
+// Round 1: both pay, Bola collects
 await call(bola, "contribute", [u32(id), addr(bola.publicKey())]);
-console.log("Ade misses round 1; waiting for the 60 second deadline…");
-await sleep(70_000);
-console.log("payout 1 (Bola collects 20 + Ade's 7 deposit)", await call(bola, "payout", [u32(id)]));
+await call(ade, "contribute", [u32(id), addr(ade.publicKey())]);
+console.log("payout 1 (Bola collects 40)", await call(bola, "payout", [u32(id)]));
+// Round 2: Ade's turn, Bola pays, Ade does not
 await call(bola, "contribute", [u32(id), addr(bola.publicKey())]);
-console.log("Round 2 is Ade's turn, Ade does not pay; waiting for the deadline…");
+console.log("Round 2 is Ade's turn; Ade does not pay. Waiting for the 60 second deadline…");
 await sleep(70_000);
 console.log("payout 2", await call(bola, "payout", [u32(id)]));
 const r2 = await read(ids.ajo, "get_round", [u32(id), u32(1)]);
-console.log(`round 2 forfeited: ${r2.forfeited}, Bola's ${fmt(r2.pot)} returned to Bola`);
-await call(bola, "withdraw_deposit", [u32(id), addr(bola.publicKey())]);
+const ma = await read(ids.ajo, "get_member", [u32(id), addr(ade.publicKey())]);
+const mb = await read(ids.ajo, "get_member", [u32(id), addr(bola.publicKey())]);
+console.log(`round 2 forfeited: ${r2.forfeited}. Deposit left: Bola ${fmt(mb.deposit_left)}, Ade ${fmt(ma.deposit_left)}`);
+console.log("Bola takes his deposit back:", await call(bola, "withdraw_deposit", [u32(id), addr(bola.publicKey())]));
+let adeBack = "nothing to take back";
+try { adeBack = await call(ade, "withdraw_deposit", [u32(id), addr(ade.publicKey())]); } catch (e) { adeBack = "refused: " + e.message.slice(0, 60); }
+console.log("Ade tries to take his deposit back:", adeBack);
 const end = { bola: await bal(bola), ade: await bal(ade) };
-console.log(`Bola net ${fmt(end.bola - start.bola)} USDC, Ade net ${fmt(end.ade - start.ade)} USDC`);
-if (!r2.forfeited || end.bola - start.bola !== 7n * U || end.ade - start.ade !== -7n * U) throw new Error("FAIL");
-console.log("PASS: the defaulter lost his turn and his deposit; Bola got his money back.");
+console.log(`FINAL  Bola net ${fmt(end.bola - start.bola)} USDC, Ade net ${fmt(end.ade - start.ade)} USDC`);
+if (!r2.forfeited || BigInt(ma.deposit_left) !== 0n || end.bola - start.bola !== 27n * U || end.ade - start.ade !== -27n * U) throw new Error("FAIL");
+console.log("PASS: Ade skipped his own turn: no pot, no deposit back. Bola got his 20 back plus Ade's 7 deposit.");

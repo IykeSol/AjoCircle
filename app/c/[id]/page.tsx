@@ -206,7 +206,7 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                   {cur.recipient !== me && <p className="font-mono text-cap text-ink-soft">{short(cur.recipient, 6)}</p>}
                   {cur.states[c.round] === PayState.Unpaid && (
                     <p className="mt-2 rounded-ctl border-l-[3px] border-ochre bg-ochre/5 px-3 py-2 text-sm">
-                      {cur.recipient === me ? "You have" : `${nm(cur.recipient)} has`} not paid this round yet. If the round ends unpaid, {cur.recipient === me ? "you lose" : "they lose"} this pot and everyone who paid gets their money back.
+                      {cur.recipient === me ? "You have" : `${nm(cur.recipient)} has`} not paid this round yet. If the round ends unpaid, {cur.recipient === me ? "you lose" : "they lose"} this pot and {cur.recipient === me ? "your" : "their"} deposit: everyone who paid gets their money back plus a share of that deposit.
                     </p>
                   )}
                   {(() => {
@@ -565,7 +565,7 @@ const KIND_WORDS: Record<string, string> = {
   paidfor: "Paid by a friend",
   yield: "Interest shared",
   repaid: "Repaid from their pot",
-  forfeit: "Lost their turn (did not pay)",
+  forfeit: "Lost their turn and deposit (did not pay)",
   refund: "Money returned",
   swapask: "Asked to swap turns",
   swapped: "Turns swapped",
