@@ -23,6 +23,12 @@ export default function CreatePage() {
   const [amount, setAmount] = useState("20");
   const [period, setPeriod] = useState(604800);
   const [people, setPeople] = useState(5);
+  const [peopleText, setPeopleText] = useState("5");
+  const setPeopleBoth = (n: number) => {
+    const v = Math.min(12, Math.max(2, n));
+    setPeople(v);
+    setPeopleText(String(v));
+  };
   const [deposit, setDeposit] = useState("20");
   const [formErr, setFormErr] = useState<string | null>(null);
 
@@ -94,9 +100,22 @@ export default function CreatePage() {
 
         <Field label="How many people, including you?" htmlFor="people" hint="Between 2 and 12. Each person collects once.">
           <div className="flex items-center gap-3">
-            <button type="button" className="grid size-12 place-items-center rounded-ctl border-[1.5px] border-line bg-card text-lead" onClick={() => setPeople((p) => Math.max(2, p - 1))} aria-label="One fewer person">−</button>
-            <input id="people" type="number" min={2} max={12} className={`${inputCls} w-20 text-center font-mono`} value={people} onChange={(e) => setPeople(Math.min(12, Math.max(2, Number(e.target.value) || 2)))} />
-            <button type="button" className="grid size-12 place-items-center rounded-ctl border-[1.5px] border-line bg-card text-lead" onClick={() => setPeople((p) => Math.min(12, p + 1))} aria-label="One more person">+</button>
+            <button type="button" className="grid size-12 place-items-center rounded-ctl border-[1.5px] border-line bg-card text-lead" onClick={() => setPeopleBoth(people - 1)} aria-label="One fewer person">−</button>
+            <input
+              id="people"
+              inputMode="numeric"
+              className={`${inputCls} w-20 text-center font-mono`}
+              value={peopleText}
+              onChange={(e) => {
+                // let people type freely; settle the number when they leave the box
+                const t = e.target.value.replace(/\D/g, "").slice(0, 2);
+                setPeopleText(t);
+                const n = Number(t);
+                if (n >= 2 && n <= 12) setPeople(n);
+              }}
+              onBlur={() => setPeopleBoth(Number(peopleText) || people)}
+            />
+            <button type="button" className="grid size-12 place-items-center rounded-ctl border-[1.5px] border-line bg-card text-lead" onClick={() => setPeopleBoth(people + 1)} aria-label="One more person">+</button>
           </div>
         </Field>
 

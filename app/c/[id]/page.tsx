@@ -351,7 +351,7 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
             </Card>
           )}
 
-          {myIndex >= 0 && c.status !== Status.Completed && (incoming.length > 0 || outgoing || canSwap) && (
+          {myIndex >= 0 && c.status !== Status.Completed && (incoming.length > 0 || !!outgoing || (canSwap && swapTargets.length > 0) || (c.status === Status.Active && myIndex <= c.round)) && (
             <Card className="p-5">
               <h2 className="font-display text-lead">Swap your turn</h2>
               {incoming.map((x) => (

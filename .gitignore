@@ -8,3 +8,9 @@ target/
 *.tsbuildinfo
 next-env.d.ts
 .stellar/
+scripts/_actors.mjs
+demo/frames/
+demo/build/
+demo/frames/
+demo/audio/
+demo/*.mp4
