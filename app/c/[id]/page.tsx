@@ -285,7 +285,7 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
         </div>
 
         {/* right column: actions */}
-        <aside className="grid min-w-0 content-start gap-4 lg:sticky lg:top-6">
+        <aside className="grid min-w-0 grid-cols-1 content-start gap-4 lg:sticky lg:top-6">
           <Card className="p-5">
             <h2 className="font-display text-lead">What you can do</h2>
             <div className="mt-4 grid gap-3">
@@ -559,11 +559,11 @@ function ShareBox({ url, name, amount, period }: { url: string; name: string; am
   const [copied, setCopied] = useState(false);
   const text = `Join my Ajo "${name}" on Turnpot: ${amount} ${period}. ${url}`;
   return (
-    <div className="mt-3 grid gap-2">
-      <div className="flex items-center gap-2 rounded-ctl border-[1.5px] border-dashed border-line bg-paper px-3 py-2">
-        <span className="flex-1 truncate font-mono text-sm">{url}</span>
+    <div className="mt-3 grid grid-cols-1 gap-2">
+      <div className="flex min-w-0 items-center gap-2 rounded-ctl border-[1.5px] border-dashed border-line bg-paper px-3 py-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-sm">{url.replace(/^https?:\/\//, "")}</span>
         <button
-          className="rounded-ctl bg-indigo px-3 py-1.5 text-sm text-card hover:bg-indigo-deep"
+          className="shrink-0 rounded-ctl bg-indigo px-3 py-1.5 text-sm text-card hover:bg-indigo-deep"
           onClick={async () => {
             await navigator.clipboard.writeText(url).catch(() => {});
             setCopied(true);
