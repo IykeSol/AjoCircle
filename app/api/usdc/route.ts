@@ -4,9 +4,10 @@
 // G accounts need a USDC trustline first.
 //   POST { to } -> { success, data: { hash, amount } }
 
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { Address, Contract, Keypair, TransactionBuilder, nativeToScVal, rpc, scValToNative } from "@stellar/stellar-sdk";
 import { BLEND_USDC, NETWORK_PASSPHRASE, RPC_URL } from "@/lib/config";
+import { LOW_WATER, stockOf, topUp } from "@/lib/usdcStock";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -17,6 +18,15 @@ const last = new Map<string, number>();
 
 function fail(status: number, message: string) {
   return NextResponse.json({ success: false, message }, { status });
+}
+
+/** Stock check, e.g. for monitoring: GET /api/usdc */
+export async function GET() {
+  const secret = process.env.SPONSOR_SECRET;
+  if (!secret) return NextResponse.json({ ok: false });
+  const sponsor = Keypair.fromSecret(secret).publicKey();
+  const stock = await stockOf(sponsor).catch(() => null);
+  return NextResponse.json({ ok: true, stock, refillBelow: LOW_WATER });
 }
 
 export async function POST(req: Request) {
@@ -36,6 +46,10 @@ export async function POST(req: Request) {
   const server = new rpc.Server(RPC_URL);
   const usdc = new Contract(BLEND_USDC);
   try {
+    // never leave someone empty-handed: refill first if the stock cannot cover this gift
+    const stock = await stockOf(sponsor.publicKey()).catch(() => null);
+    if (stock !== null && stock < 100) await topUp(sponsor.publicKey(), LOW_WATER * 3, 1).catch(() => 0);
+
     // refuse to top up someone who already has plenty
     const probe = new TransactionBuilder(await server.getAccount(sponsor.publicKey()), { fee: "100", networkPassphrase: NETWORK_PASSPHRASE })
       .addOperation(usdc.call("balance", new Address(to).toScVal()))
@@ -61,6 +75,11 @@ export async function POST(req: Request) {
       const got = await server.getTransaction(sent.hash);
       if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
         last.set(to, now);
+        // top up in the background once the stock runs low
+        after(async () => {
+          const left = await stockOf(sponsor.publicKey()).catch(() => null);
+          if (left !== null && left < LOW_WATER) await topUp(sponsor.publicKey()).catch(() => 0);
+        });
         return NextResponse.json({ success: true, data: { hash: sent.hash, amount: GIFT.toString() } });
       }
       if (got.status === rpc.Api.GetTransactionStatus.FAILED) return fail(400, "Transfer failed on-chain.");
