@@ -57,7 +57,7 @@
  [
   12,
   "Lost turn",
-  "And defaulting never pays. Skip your own turn, and you lose the pot. Everyone who paid gets their money straight back."
+  "And defaulting never pays. Skip your own turn, and you lose the pot and your deposit. Everyone who paid gets their money back, plus a share of that deposit."
  ],
  [
   13,
@@ -72,7 +72,7 @@
  [
   15,
   "Under the hood",
-  "Under the hood: a Soroban contract with thirty-two tests, passkey smart accounts, Blend for the interest, and a Vercel function that pays fees and only signs for our contract."
+  "Under the hood: a Soroban contract with thirty-three tests, passkey smart accounts, Blend for the interest, and a Vercel function that pays fees and only signs for our contract."
  ],
  [
   16,

@@ -580,7 +580,9 @@ function HistRow({ h, me, unit, names }: { h: HistoryItem; me: string | null; un
     <div className="ledger-rule grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 py-3 sm:grid-cols-[140px_1fr_auto_auto]">
       <span className="hidden font-mono text-cap text-ink-soft sm:block">{new Date(h.at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
       <span className="text-sm">
-        <span className={`font-medium ${h.kind === "missed" ? "text-ochre" : h.kind === "payout" ? "text-leaf" : ""}`}>{KIND_WORDS[h.kind] ?? h.kind}</span>
+        <span className={`font-medium ${h.kind === "missed" ? "text-ochre" : h.kind === "payout" ? "text-leaf" : ""}`}>
+          {h.kind === "missed" && (h.data.covered === undefined || BigInt(h.data.covered as bigint) === 0n) ? "Missed" : KIND_WORDS[h.kind] ?? h.kind}
+        </span>
         {round !== undefined && <span className="text-ink-soft"> · round {Number(round) + 1}</span>}
         {who && <span className="text-ink-soft"> · {who === me ? "you" : nameOf(String(who), names)}</span>}
         {to && <span className="text-ink-soft"> to {to === me ? "you" : nameOf(to, names)}</span>}

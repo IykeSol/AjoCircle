@@ -30,10 +30,8 @@ MONO = lambda s: F("IBMPlexMono-Medium.ttf", s)
 script = json.load(open(os.path.join(ROOT, "script.json"), encoding="utf-8"))
 frames = sorted(glob.glob(os.path.join(FR, "*.png")))
 def fr(tag):
-    for f in frames:
-        if f.endswith(f"-{tag}.png"):
-            return f
-    return None
+    exact = os.path.join(FR, f"{tag}.png")
+    return exact if os.path.exists(exact) else None
 
 SCENES = {
     1: ("slide-title", []),
@@ -47,7 +45,7 @@ SCENES = {
     9: ("Swap turns", ["swap-receipts"]),
     10: ("A miss is covered by the deposit", ["missed-covered"]),
     11: ("Reminders on WhatsApp and SMS", ["reminders"]),
-    12: ("Skip your turn, lose the pot", ["forfeit-card", "forfeit-receipts"]),
+    12: ("Skip your turn, lose the pot", ["forfeit-warning", "forfeit-card", "forfeit-receipts"]),
     13: ("Receipts anyone can check", ["receipts"]),
     14: ("The Savings Passport", ["passport"]),
     15: ("slide-tech", []),
