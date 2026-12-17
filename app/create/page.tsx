@@ -1,7 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { actions, ajo, createdCircleId } from "@/lib/ajo";
+import { actions, ajo, createdCircleId, getUsdc } from "@/lib/ajo";
+import { BLEND_USDC, TUSDC_ID } from "@/lib/config";
 import { money, naira, toUnits } from "@/lib/format";
 import { useSignIn } from "@/components/SignIn";
 import { useTx } from "@/components/useTx";
@@ -37,6 +38,8 @@ export default function CreatePage() {
     ajo.blendReserve().then((r) => setApr(r.apr)).catch(() => setApr(null));
   }, []);
   const unit = earn ? "USDC" : "tUSDC";
+  const [short, setShort] = useState<string | null>(null);
+  const [topping, setTopping] = useState(false);
 
   const parsed = useMemo(() => {
     try {
@@ -58,6 +61,15 @@ export default function CreatePage() {
       signer = await ensureSigner();
     } catch {
       return;
+    }
+    // check the creator can cover their own deposit before asking for a signature
+    setShort(null);
+    if (parsed.d > 0n) {
+      const have = await ajo.balanceOf(earn ? BLEND_USDC : TUSDC_ID, signer.address).catch(() => null);
+      if (have !== null && have < parsed.d) {
+        setShort(signer.address);
+        return setFormErr(`Your deposit is ${money(parsed.d, unit)} but you have ${money(have, unit)}.`);
+      }
     }
     const r = await tx.run("Creating your circle", (onStep) =>
       actions.create(signer, { name: name.trim() || "Our Ajo", amount: parsed.a, periodSecs: period, maxMembers: people, deposit: parsed.d, earn }, onStep),
@@ -146,7 +158,34 @@ export default function CreatePage() {
           </label>
         </fieldset>
 
-        {formErr && <Notice tone="error">{formErr}</Notice>}
+        {formErr && (
+          <Notice tone="error">
+            {formErr}
+            {short && (
+              <button
+                type="button"
+                className="ml-2 font-medium text-indigo underline underline-offset-4 disabled:opacity-50"
+                disabled={topping}
+                onClick={async () => {
+                  setTopping(true);
+                  try {
+                    if (earn) await getUsdc(short);
+                    else await actions.faucet(null, short);
+                    window.dispatchEvent(new Event("ajo:refresh"));
+                    setFormErr(null);
+                    setShort(null);
+                  } catch (e) {
+                    setFormErr((e as Error).message);
+                  } finally {
+                    setTopping(false);
+                  }
+                }}
+              >
+                {topping ? "Getting it…" : earn ? "Get 100 test USDC" : "Get 500 test tUSDC"}
+              </button>
+            )}
+          </Notice>
+        )}
         <div>
           <Button type="submit" loading={tx.busy} className="w-full sm:w-auto">Create circle and join</Button>
           {tx.view}

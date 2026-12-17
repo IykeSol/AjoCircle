@@ -16,6 +16,7 @@ import {
   Operation,
   TransactionBuilder,
   inspectAuthEntry,
+  humanizeEvents,
   rpc,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -39,8 +40,18 @@ function limited(key: string, max: number): boolean {
   return arr.length > max;
 }
 
-function fail(status: number, error: string, message: string) {
-  return NextResponse.json({ success: false, error, message }, { status });
+function fail(status: number, error: string, message: string, origin?: string) {
+  return NextResponse.json({ success: false, error, message, origin }, { status });
+}
+
+/** The contract that raised a simulation error (first "error" diagnostic event). */
+function originOf(events: unknown): string | undefined {
+  try {
+    const list = humanizeEvents((events ?? []) as Parameters<typeof humanizeEvents>[0]) as { contractId?: string; topics?: unknown[] }[];
+    return list.find((e) => e.contractId && Array.isArray(e.topics) && e.topics[0] === "error")?.contractId;
+  } catch {
+    return undefined;
+  }
 }
 
 type Check = { ok: true; who: string } | { ok: false; why: string };
@@ -134,7 +145,7 @@ export async function POST(req: Request) {
 
       const sim = await server.simulateTransaction(tx);
       if (rpc.Api.isSimulationError(sim)) {
-        return fail(400, "SIMULATION_FAILED", sim.error);
+        return fail(400, "SIMULATION_FAILED", sim.error, originOf(sim.events));
       }
       const prepared = rpc.assembleTransaction(tx, sim).build();
 

@@ -14,6 +14,7 @@ import {
   rpc,
   scValToNative,
   inspectAuthEntry,
+  humanizeEvents,
   xdr,
 } from "@stellar/stellar-sdk";
 import { AJO_ID, BLEND_POOL, BLEND_USDC, NETWORK_PASSPHRASE, RPC_URL, SPONSOR_PUBLIC, TUSDC_ID } from "./config";
@@ -130,16 +131,53 @@ const TOKEN_ERRORS: Record<number, string> = {
 
 export class FriendlyError extends Error {}
 
+// Errors from the Stellar Asset Contract (used for Blend's testnet USDC)
+const SAC_ERRORS: Record<number, string> = {
+  10: "Not enough test USDC for this. Tap “Get 100 test USDC” on your dashboard, then try again.",
+  13: "This wallet cannot hold USDC yet (it needs a USDC trustline).",
+};
+
+/** A failed simulation, with the contract that actually raised the error. */
+export class SimError extends Error {
+  constructor(message: string, public origin?: string, public detail?: string) {
+    super(message);
+  }
+}
+
+/** Which contract raised the error: the first "error" diagnostic event names it. */
+function errorOrigin(events: unknown): { contract?: string; detail?: string } {
+  try {
+    const list = humanizeEvents((events ?? []) as Parameters<typeof humanizeEvents>[0]) as {
+      contractId?: string;
+      topics?: unknown[];
+      data?: unknown;
+    }[];
+    const first = list.find((e) => e.contractId && Array.isArray(e.topics) && e.topics[0] === "error");
+    if (!first) return {};
+    const d = Array.isArray(first.data) ? first.data[0] : first.data;
+    return { contract: first.contractId, detail: typeof d === "string" ? d : undefined };
+  } catch {
+    return {};
+  }
+}
+
 export function friendly(raw: unknown, contract: "ajo" | "token" = "ajo"): FriendlyError {
+  if (raw instanceof FriendlyError) return raw;
   const msg = raw instanceof Error ? raw.message : String(raw);
+  const origin = raw instanceof SimError ? raw.origin : undefined;
   const m = msg.match(/Error\(Contract, #(\d+)\)/);
   if (m) {
     const code = Number(m[1]);
-    // token errors bubble up through the Ajo contract too
-    if (/balance|transfer|InsufficientBalance/i.test(msg) && code === 2 && contract === "ajo") {
-      return new FriendlyError(TOKEN_ERRORS[2]);
+    // read the code against the contract that raised it, not the one we called
+    if (origin === TUSDC_ID && TOKEN_ERRORS[code]) return new FriendlyError(TOKEN_ERRORS[code]);
+    if (origin === BLEND_USDC && SAC_ERRORS[code]) return new FriendlyError(SAC_ERRORS[code]);
+    if (origin === BLEND_POOL) {
+      return new FriendlyError(`Blend's savings pool refused this right now (code ${code}). Try again later, or make a circle without earning.`);
     }
-    const table = contract === "token" ? TOKEN_ERRORS : ERRORS;
+    if (origin && origin !== AJO_ID && origin !== TUSDC_ID) {
+      return new FriendlyError(`Another contract refused this (code ${code}). Please try again.`);
+    }
+    const table = contract === "token" || origin === TUSDC_ID ? TOKEN_ERRORS : ERRORS;
     if (table[code]) return new FriendlyError(table[code]);
   }
   if (/NotAllowedError|cancel|denied|reject/i.test(msg)) return new FriendlyError("You cancelled the request.");
@@ -158,7 +196,10 @@ function buildTx(contractId: string, method: string, args: xdr.ScVal[]) {
 async function simulate(contractId: string, method: string, args: xdr.ScVal[]) {
   const tx = buildTx(contractId, method, args);
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  if (rpc.Api.isSimulationError(sim)) {
+    const o = errorOrigin(sim.events);
+    throw new SimError(sim.error, o.contract, o.detail);
+  }
   return { tx, sim: sim as rpc.Api.SimulateTransactionSuccessResponse };
 }
 
@@ -328,7 +369,8 @@ export async function invoke(
   });
   const body = await res.json().catch(() => null);
   if (!res.ok || !body?.success) {
-    throw friendly(body?.message || body?.error || `Relay error ${res.status}`, kind);
+    const m = body?.message || body?.error || `Relay error ${res.status}`;
+    throw friendly(body?.origin ? new SimError(m, body.origin) : m, kind);
   }
   return { hash: body.data.hash };
 }
