@@ -194,6 +194,14 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                   <p className="text-sm text-ink-soft">Round {c.round + 1} of {c.members.length}. Collecting now:</p>
                   <p className="mt-1 font-display text-h3">{cur.recipient === me ? "You" : `Seat ${c.round + 1}`}</p>
                   {cur.recipient !== me && <p className="font-mono text-cap text-ink-soft">{short(cur.recipient, 6)}</p>}
+                  {(() => {
+                    const owes = members[c.round]?.debt ?? 0n;
+                    return owes > 0n ? (
+                      <p className="mt-2 rounded-ctl border-l-[3px] border-clay bg-clay/5 px-3 py-2 text-sm">
+                        {cur.recipient === me ? "You owe" : "This seat owes"} {money(owes, U)} from rounds they missed. It comes out of this pot and goes back to the people who were shorted.
+                      </p>
+                    ) : null;
+                  })()}
                   <div className="mt-4 grid grid-cols-2 gap-3">
                     <Stat k="Paid so far" v={`${cur.states.filter((s) => s !== PayState.Unpaid).length} / ${c.members.length}`} />
                     <Stat k={msLeft > 0 ? "Round ends in" : "Round ended"} v={msLeft > 0 ? countdown(msLeft) : "now"} accent={msLeft > 0 && msLeft < 3600_000} />
@@ -206,7 +214,9 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                   <p className="font-display text-h3">All {c.members.length} rounds paid out.</p>
                   <p className="mt-2 text-ink-soft">
                     {money(c.total_paid_out, U)} moved through this circle.
-                    {c.total_shortfall > 0n ? ` ${money(c.total_shortfall, U)} was short because of missed payments.` : " Nobody was short."}
+                    {c.total_shortfall > 0n
+                      ? ` ${money(c.total_shortfall, U)} was short because of missed payments; ${money(c.total_recovered, U)} of it was repaid out of the defaulters' own pots.`
+                      : " Nobody was short."}
                   </p>
                 </>
               )}
@@ -238,6 +248,8 @@ export default function CirclePage({ params }: { params: Promise<{ id: string }>
                           <span className="font-mono text-ink-soft">{r + 1}.</span> <AddrLink addr={m.address} me={m.address === me} />
                           {m.address === c.creator && <span className="ml-1 text-cap text-ink-soft">(creator)</span>}
                           <span className="mt-1 block"><TrustChip p={passports[m.address]} /></span>
+                          {m.debt > 0n && <span className="mt-1 block font-mono text-[11px] text-clay">owes {money(m.debt, U)}</span>}
+                          {m.credit > 0n && <span className="mt-1 block font-mono text-[11px] text-ochre">is owed {money(m.credit, U)}</span>}
                         </td>
                         {c.members.map((_, col) => {
                           const st = rounds[col]?.states[r] ?? PayState.Unpaid;
@@ -533,6 +545,7 @@ const KIND_WORDS: Record<string, string> = {
   withdrew: "Deposit returned",
   paidfor: "Paid by a friend",
   yield: "Interest shared",
+  repaid: "Repaid from their pot",
   swapask: "Asked to swap turns",
   swapped: "Turns swapped",
 };
@@ -540,6 +553,7 @@ const KIND_WORDS: Record<string, string> = {
 function HistRow({ h, me, unit }: { h: HistoryItem; me: string | null; unit: string }) {
   const who = h.member || (h.data.recipient as string) || (h.data.creator as string);
   const amt = (h.data.pot ?? h.data.amount ?? h.data.deposit ?? h.data.covered ?? h.data.total) as bigint | undefined;
+  const to = h.kind === "repaid" ? (h.data.to as string | undefined) : undefined;
   const round = h.data.round as number | undefined;
   return (
     <div className="ledger-rule grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 py-3 sm:grid-cols-[140px_1fr_auto_auto]">
@@ -548,6 +562,7 @@ function HistRow({ h, me, unit }: { h: HistoryItem; me: string | null; unit: str
         <span className={`font-medium ${h.kind === "missed" ? "text-ochre" : h.kind === "payout" ? "text-leaf" : ""}`}>{KIND_WORDS[h.kind] ?? h.kind}</span>
         {round !== undefined && <span className="text-ink-soft"> · round {Number(round) + 1}</span>}
         {who && <span className="text-ink-soft"> · {who === me ? "you" : short(String(who))}</span>}
+        {to && <span className="text-ink-soft"> to {to === me ? "you" : short(to)}</span>}
       </span>
       <span className="text-right font-mono text-sm">{amt !== undefined && BigInt(amt) > 0n ? money(amt, unit) : ""}</span>
       <span className="col-span-2 sm:col-span-1"><TxLink hash={h.hash} /></span>

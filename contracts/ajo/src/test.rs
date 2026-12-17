@@ -592,3 +592,103 @@ fn leave_yield_circle_refunds_from_pool() {
     assert_eq!(s.token.balance(&m[2]), 1_000 * UNIT);
     assert_eq!(s.token.balance(&pool), DEPOSIT * 2);
 }
+
+// ---------- a missed share is repaid out of the defaulter's own pot ----------
+
+fn custom_circle(s: &Setup, n: u32, amount: i128, deposit: i128) -> (u32, std::vec::Vec<Address>) {
+    let creator = funded(s);
+    let id = s.ajo.create_circle(&creator, &String::from_str(&s.env, "c"), &s.token_id, &amount, &WEEK, &n, &deposit, &None);
+    let mut m = std::vec![creator];
+    for _ in 1..n {
+        let x = funded(s);
+        s.ajo.join(&id, &x);
+        m.push(x);
+    }
+    (id, m)
+}
+
+#[test]
+fn defaulter_does_not_profit_deposit_70_share_200() {
+    let s = setup();
+    let start = 1_000 * UNIT;
+    let (id, m) = custom_circle(&s, 2, 200 * UNIT, 70 * UNIT);
+    let (bola, ade) = (&m[0], &m[1]);
+    s.ajo.start(&id);
+    // round 1: Bola collects, Ade misses. Deposit covers 70, pot is short 130.
+    s.ajo.contribute(&id, bola);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    s.ajo.payout(&id);
+    assert_eq!(s.ajo.get_member(&id, ade).debt, 130 * UNIT);
+    assert_eq!(s.ajo.get_member(&id, bola).credit, 130 * UNIT);
+    // round 2: both pay, Ade collects 400 minus the 130 owed; Bola is repaid 130
+    s.ajo.contribute(&id, bola);
+    s.ajo.contribute(&id, ade);
+    s.ajo.payout(&id);
+    let r = s.ajo.get_round(&id, &1);
+    assert_eq!(r.recovered, 130 * UNIT);
+    assert_eq!(s.ajo.get_member(&id, ade).debt, 0);
+    assert_eq!(s.ajo.get_member(&id, bola).credit, 0);
+    assert_eq!(s.ajo.get_circle(&id).total_recovered, 130 * UNIT);
+    s.ajo.withdraw_deposit(&id, bola);
+    // nobody gains from missing, nobody loses from it
+    assert_eq!(s.token.balance(bola), start);
+    assert_eq!(s.token.balance(ade), start);
+    assert_eq!(s.token.balance(&s.contract), 0);
+}
+
+#[test]
+fn recovery_repays_several_people_in_order() {
+    let s = setup();
+    let start = 1_000 * UNIT;
+    let (id, m) = custom_circle(&s, 3, 200 * UNIT, 0);
+    s.ajo.start(&id);
+    // rounds 1 and 2: the last seat pays nothing
+    for round in 0..2u64 {
+        s.ajo.contribute(&id, &m[0]);
+        s.ajo.contribute(&id, &m[1]);
+        s.env.ledger().set_timestamp(1_000_000 + WEEK * (round + 1) + round);
+        s.ajo.payout(&id);
+    }
+    assert_eq!(s.ajo.get_member(&id, &m[2]).debt, 400 * UNIT);
+    // round 3: everyone pays; the defaulter's 600 pot repays 200 to each of the others
+    for x in &m {
+        s.ajo.contribute(&id, x);
+    }
+    s.ajo.payout(&id);
+    for x in &m {
+        assert_eq!(s.token.balance(x), start);
+        let mm = s.ajo.get_member(&id, x);
+        assert_eq!((mm.debt, mm.credit), (0, 0));
+    }
+}
+
+#[test]
+fn default_after_collecting_stays_on_record() {
+    let s = setup();
+    let (id, m) = custom_circle(&s, 2, 200 * UNIT, 70 * UNIT);
+    s.ajo.start(&id);
+    // round 1: both pay, seat 1 collects in full
+    s.ajo.contribute(&id, &m[0]);
+    s.ajo.contribute(&id, &m[1]);
+    s.ajo.payout(&id);
+    // round 2: seat 1 stops paying. Their deposit covers 70; 130 is lost and recorded.
+    s.ajo.contribute(&id, &m[1]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    s.ajo.payout(&id);
+    assert_eq!(s.ajo.get_member(&id, &m[0]).debt, 130 * UNIT);
+    assert_eq!(s.ajo.get_member(&id, &m[1]).credit, 130 * UNIT);
+    assert_eq!(s.ajo.get_passport(&m[0]).missed, 1);
+    assert_eq!(s.ajo.get_circle(&id).total_recovered, 0);
+}
+
+#[test]
+fn recipient_missing_own_round_just_gets_less() {
+    let s = setup();
+    let (id, m) = custom_circle(&s, 2, 200 * UNIT, 0);
+    s.ajo.start(&id);
+    s.ajo.contribute(&id, &m[1]);
+    s.env.ledger().set_timestamp(1_000_000 + WEEK);
+    assert_eq!(s.ajo.payout(&id), 200 * UNIT);
+    let me = s.ajo.get_member(&id, &m[0]);
+    assert_eq!((me.debt, me.credit), (0, 0));
+}

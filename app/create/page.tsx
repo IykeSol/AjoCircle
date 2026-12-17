@@ -31,6 +31,7 @@ export default function CreatePage() {
     setPeopleText(String(v));
   };
   const [deposit, setDeposit] = useState("20");
+  const [depositTouched, setDepositTouched] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [earn, setEarn] = useState(false);
   const [apr, setApr] = useState<number | null>(null);
@@ -96,7 +97,12 @@ export default function CreatePage() {
 
         <Field label="How much does each person pay each round?" htmlFor="amount" hint={parsed && parsed.a > 0n ? `${naira(parsed.a)} (estimate)` : "In tUSDC, a test dollar."}>
           <div className="relative">
-            <input id="amount" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
+            <input id="amount" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={amount} onChange={(e) => {
+                const v = e.target.value.replace(/[^\d.]/g, "");
+                setAmount(v);
+                // a deposit of one payment fully covers one miss: keep them in step until edited
+                if (!depositTouched) setDeposit(v);
+              }} />
             <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">{unit}</span>
           </div>
         </Field>
@@ -139,10 +145,18 @@ export default function CreatePage() {
 
         <Field label="Security deposit per person" htmlFor="deposit" hint="Taken when someone joins. It covers a missed payment, and comes back at the end. One round's payment is a good amount. Use 0 for none.">
           <div className="relative">
-            <input id="deposit" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/[^\d.]/g, ""))} />
+            <input id="deposit" inputMode="decimal" className={`${inputCls} pr-20 font-mono`} value={deposit} onChange={(e) => {
+                setDepositTouched(true);
+                setDeposit(e.target.value.replace(/[^\d.]/g, ""));
+              }} />
             <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-ink-soft">{unit}</span>
           </div>
         </Field>
+        {parsed && parsed.a > 0n && parsed.d < parsed.a && (
+          <Notice tone="warn">
+            {parsed.d === 0n ? "With no deposit, a missed payment" : `A ${money(parsed.d, unit)} deposit is less than one payment, so a missed payment`} leaves that round&apos;s pot short. Turnpot takes the gap out of the missing person&apos;s own pot later, but if they already collected, it cannot be recovered. A deposit of at least {money(parsed.a, unit)} is safer.
+          </Notice>
+        )}
 
         <fieldset className="grid gap-2">
           <legend className="mb-2 font-medium">Let the waiting money earn?</legend>

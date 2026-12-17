@@ -66,6 +66,8 @@ pub struct Circle {
     pub created_at: u64,
     pub total_paid_out: i128,
     pub total_shortfall: i128,
+    /// Shortfall later repaid out of the defaulters' own pots.
+    pub total_recovered: i128,
     /// Blend pool the waiting money is supplied to, if the circle opted in.
     pub yield_pool: Option<Address>,
     /// This circle's share of the contract's bTokens in that pool.
@@ -87,6 +89,8 @@ pub struct Round {
     pub paid_out: bool,
     pub pot: i128,
     pub shortfall: i128,
+    /// Taken from this round's recipient to repay what they owed.
+    pub recovered: i128,
 }
 
 #[contracttype]
@@ -98,6 +102,10 @@ pub struct Member {
     pub received: bool,
     pub missed: u32,
     pub paid_count: u32,
+    /// Unpaid shares the deposit could not cover. Taken out of this member's own pot.
+    pub debt: i128,
+    /// What this member's pot was short by and has not been repaid yet.
+    pub credit: i128,
 }
 
 /// A person's savings record across every circle on this contract.
@@ -272,6 +280,16 @@ pub struct YieldShared {
     pub circle_id: u32,
     pub total: i128,
     pub per_member: i128,
+}
+
+#[contractevent(topics = ["repaid"])]
+pub struct Repaid {
+    #[topic]
+    pub circle_id: u32,
+    #[topic]
+    pub from: Address,
+    pub to: Address,
+    pub amount: i128,
 }
 
 #[contractevent(topics = ["completed"])]
@@ -504,6 +522,7 @@ fn new_round(env: &Env, c: &Circle, idx: u32, now: u64) -> Round {
         paid_out: false,
         pot: 0,
         shortfall: 0,
+        recovered: 0,
     }
 }
 
@@ -546,6 +565,8 @@ fn do_join(env: &Env, mut c: Circle, member: Address) {
             received: false,
             missed: 0,
             paid_count: 0,
+            debt: 0,
+            credit: 0,
         },
     );
     add_member_circle(env, &member, circle_id);
@@ -638,6 +659,7 @@ impl AjoContract {
             created_at: env.ledger().timestamp(),
             total_paid_out: 0,
             total_shortfall: 0,
+            total_recovered: 0,
             yield_pool: yield_pool.clone(),
             yield_btokens: 0,
             yield_principal: 0,
@@ -765,6 +787,7 @@ impl AjoContract {
             let short = sub(&env, c.amount, covered);
             m.deposit_left = sub(&env, m.deposit_left, covered);
             m.missed += 1;
+            m.debt = add(&env, m.debt, short);
             save_member(&env, circle_id, &m);
             let mut pp = load_passport(&env, &who);
             pp.missed += 1;
@@ -777,26 +800,64 @@ impl AjoContract {
         }
 
         let recipient = r.recipient.clone();
+        let token = token::Client::new(&env, &c.token);
+        let me = env.current_contract_address();
+
+        // The recipient is owed whatever this round's pot is short.
+        let mut rm = load_member(&env, circle_id, &recipient);
+        rm.credit = add(&env, rm.credit, r.shortfall);
+        // Settle the recipient's own debt against their own credit first.
+        let net = if rm.debt < rm.credit { rm.debt } else { rm.credit };
+        rm.debt -= net;
+        rm.credit -= net;
+        // Anything the recipient still owes comes out of their pot, so missing a
+        // round never pays: the money goes to the people they shorted.
+        let recover = if rm.debt < r.pot { rm.debt } else { r.pot };
+        rm.debt -= recover;
+        rm.received = true;
+        save_member(&env, circle_id, &rm);
+        r.recovered = recover;
+
         if r.pot > 0 {
             vault_out(&env, &mut c, r.pot);
-            token::Client::new(&env, &c.token).transfer(
-                &env.current_contract_address(),
-                &recipient,
-                &r.pot,
-            );
+        }
+        let to_recipient = r.pot - recover;
+        if to_recipient > 0 {
+            token.transfer(&me, &recipient, &to_recipient);
+        }
+        // repay creditors in seat order
+        let mut left = recover;
+        for a in c.members.iter() {
+            if left == 0 {
+                break;
+            }
+            if a == recipient {
+                continue;
+            }
+            let mut cm = load_member(&env, circle_id, &a);
+            if cm.credit > 0 {
+                let x = if cm.credit < left { cm.credit } else { left };
+                cm.credit -= x;
+                left -= x;
+                save_member(&env, circle_id, &cm);
+                token.transfer(&me, &a, &x);
+                Repaid { circle_id, from: recipient.clone(), to: a.clone(), amount: x }.publish(&env);
+            }
+        }
+        if left > 0 {
+            // nobody left to repay (should not happen): it stays with the recipient
+            token.transfer(&me, &recipient, &left);
         }
         r.paid_out = true;
         save_round(&env, circle_id, &r);
 
-        let mut rm = load_member(&env, circle_id, &recipient);
-        rm.received = true;
-        save_member(&env, circle_id, &rm);
         let mut rp = load_passport(&env, &recipient);
         rp.pots_received += 1;
         save_passport(&env, &rp);
 
         c.total_paid_out = add(&env, c.total_paid_out, r.pot);
         c.total_shortfall = add(&env, c.total_shortfall, r.shortfall);
+        c.total_recovered = add(&env, c.total_recovered, recover);
         PaidOut {
             circle_id,
             recipient,

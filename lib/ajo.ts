@@ -49,6 +49,7 @@ export type Circle = {
   created_at: bigint;
   total_paid_out: bigint;
   total_shortfall: bigint;
+  total_recovered: bigint;
   yield_pool: string | null;
   yield_btokens: bigint;
   yield_principal: bigint;
@@ -67,6 +68,7 @@ export type Round = {
   paid_out: boolean;
   pot: bigint;
   shortfall: bigint;
+  recovered: bigint;
 };
 
 export type Member = {
@@ -76,6 +78,8 @@ export type Member = {
   received: boolean;
   missed: number;
   paid_count: number;
+  debt: bigint;
+  credit: bigint;
 };
 
 export type Passport = {
@@ -228,10 +232,11 @@ function normCircle(c: Circle): Circle {
     yield_btokens: BigInt(c.yield_btokens ?? 0),
     yield_principal: BigInt(c.yield_principal ?? 0),
     yield_earned: BigInt(c.yield_earned ?? 0),
+    total_recovered: BigInt(c.total_recovered ?? 0),
   };
 }
 function normRound(r: Round): Round {
-  return { ...r, index: Number(r.index), states: r.states.map(Number) };
+  return { ...r, index: Number(r.index), states: r.states.map(Number), recovered: BigInt(r.recovered ?? 0) };
 }
 
 // ---------- reads ----------
@@ -248,6 +253,8 @@ export const ajo = {
       position: Number(m.position),
       missed: Number(m.missed),
       paid_count: Number(m.paid_count),
+      debt: BigInt(m.debt ?? 0),
+      credit: BigInt(m.credit ?? 0),
     })),
   listCircles: async (start = 0, limit = 20) =>
     (await read<Circle[]>(AJO_ID, "list_circles", [a.u32(start), a.u32(limit)])).map(normCircle),
