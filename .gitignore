@@ -14,3 +14,9 @@ demo/build/
 demo/frames/
 demo/audio/
 demo/*.mp4
+
+# local tooling, not part of the project
+.claude/
+*Claude*
+*claude*
+CLAUDE.md
